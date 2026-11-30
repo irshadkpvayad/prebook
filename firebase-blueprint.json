@@ -1,0 +1,272 @@
+{
+  "entities": {
+    "Booking": {
+      "title": "Booking",
+      "description": "A public or admin-created Al-HUDA pre-booking record.",
+      "type": "object",
+      "properties": {
+        "bookingId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "place": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "phone2": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "postOffice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "pinCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "copies": {
+          "type": "integer"
+        },
+        "pricePerCopy": {
+          "type": "number"
+        },
+        "regularPrice": {
+          "type": "number"
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["postal", "pickup"]
+        },
+        "deliveryCharge": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["online", "offline"]
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending", "verified", "paid", "rejected"]
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["pending", "dispatched", "delivered", "collected"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "isDarulHudaStudent": {
+          "type": ["boolean", "null"]
+        },
+        "campusId": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "campusName": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookingId",
+        "fullName",
+        "place",
+        "phone",
+        "phone2",
+        "address",
+        "postOffice",
+        "pinCode",
+        "copies",
+        "pricePerCopy",
+        "deliveryMethod",
+        "deliveryCharge",
+        "paymentMethod",
+        "totalAmount",
+        "paymentStatus",
+        "deliveryStatus",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Campus": {
+      "title": "Campus",
+      "description": "Darul Huda Islamic University affiliated campus selectable during pre-booking.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "nameMl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "nameMl", "active", "order", "createdAt", "updatedAt"]
+    },
+    "SettingDocument": {
+      "title": "SettingDocument",
+      "description": "Publicly readable configuration documents for pricing, wizard content, payment details, and site chrome.",
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "admin"]
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "addedBy", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pre-authorized admin email invitation record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "admin"]
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "role", "addedBy", "createdAt"]
+    },
+    "BookingCounter": {
+      "title": "BookingCounter",
+      "description": "Atomic sequential counter for generating ALH-YYYY-XXXX booking IDs.",
+      "type": "object",
+      "properties": {
+        "lastNumber": {
+          "type": "integer"
+        }
+      },
+      "required": ["lastNumber"]
+    }
+  },
+  "firestore": {
+    "/bookings/{bookingDocId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Pre-booking submissions containing customer PII and order status."
+    },
+    "/campuses/{campusId}": {
+      "schema": { "$ref": "#/entities/Campus" },
+      "description": "Darul Huda campuses managed by admins and publicly readable when active."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SettingDocument" },
+      "description": "Publicly readable site, pricing, payment, and wizard content configuration documents."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin users keyed by Firebase Auth UID."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Pre-authorized admin email invitations."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/BookingCounter" },
+      "description": "Atomic counter documents for sequential booking IDs."
+    }
+  }
+}

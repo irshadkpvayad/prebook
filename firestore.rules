@@ -1,0 +1,384 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'irshadvayad01@gmail.com';
+    }
+
+    function isInvitedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email != null &&
+        exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_')));
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isBootstrappedAdmin() ||
+        isInvitedAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Helpers
+    // ---------------------------------------------------------
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'bookingId', 'fullName', 'place', 'phone', 'phone2',
+          'address', 'postOffice', 'pinCode', 'copies', 'pricePerCopy',
+          'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
+          'paymentStatus', 'deliveryStatus', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingId', 'fullName', 'place', 'phone', 'phone2',
+          'address', 'postOffice', 'pinCode', 'copies', 'pricePerCopy', 'regularPrice',
+          'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
+          'paymentStatus', 'deliveryStatus', 'notes',
+          'isDarulHudaStudent', 'campusId', 'campusName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 40 && data.bookingId.matches('^[A-Z0-9\\-]+$') &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.place is string && data.place.size() >= 1 && data.place.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20 &&
+        data.phone2 is string && data.phone2.size() <= 20 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 500 &&
+        data.postOffice is string && data.postOffice.size() >= 1 && data.postOffice.size() <= 120 &&
+        data.pinCode is string && data.pinCode.size() == 6 && data.pinCode.matches('^[0-9]{6}$') &&
+        data.copies is int && data.copies >= 1 && data.copies <= 1000 &&
+        (data.pricePerCopy is int || data.pricePerCopy is float) && data.pricePerCopy >= 0 && data.pricePerCopy <= 100000 &&
+        (!('regularPrice' in data) || ((data.regularPrice is int || data.regularPrice is float) && data.regularPrice >= 0 && data.regularPrice <= 100000)) &&
+        data.deliveryMethod in ['postal', 'pickup'] &&
+        (data.deliveryCharge is int || data.deliveryCharge is float) && data.deliveryCharge >= 0 && data.deliveryCharge <= 10000 &&
+        data.paymentMethod in ['online', 'offline'] &&
+        (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
+        data.paymentStatus in ['pending', 'verified', 'paid', 'rejected'] &&
+        data.deliveryStatus in ['pending', 'dispatched', 'delivered', 'collected'] &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        (!('isDarulHudaStudent' in data) || data.isDarulHudaStudent == null || data.isDarulHudaStudent is bool) &&
+        (!('campusId' in data) || data.campusId == null || (data.campusId is string && data.campusId.size() <= 128)) &&
+        (!('campusName' in data) || data.campusName == null || (data.campusName is string && data.campusName.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampus(data) {
+      return data.keys().hasAll(['name', 'nameMl', 'active', 'order', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'nameMl', 'active', 'order', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.nameMl is string && data.nameMl.size() <= 200 &&
+        data.active is bool &&
+        data.order is int && data.order >= 0 && data.order <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.uid is string && data.uid == adminUid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['super_admin', 'admin'] &&
+        data.addedBy is string && data.addedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['super_admin', 'admin'] &&
+        data.addedBy is string && data.addedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['lastNumber']) &&
+        data.keys().hasOnly(['lastNumber']) &&
+        data.lastNumber is int &&
+        data.lastNumber >= 0 &&
+        data.lastNumber <= 10000000;
+    }
+
+    function isValidSetting(settingId, data) {
+      return settingId in ['pricing', 'content', 'payment', 'site'] &&
+        data.updatedAt is timestamp &&
+        (
+          (settingId == 'pricing' &&
+            data.keys().hasAll(['regularPrice', 'prebookPrice', 'postalCharge', 'maxCopies', 'enableOnlinePayment', 'enableOfflinePayment', 'enablePostalDelivery', 'enableDirectPickup', 'prebookingOpen', 'closedMessage', 'formFields', 'updatedAt']) &&
+            data.keys().hasOnly(['regularPrice', 'prebookPrice', 'postalCharge', 'maxCopies', 'enableOnlinePayment', 'enableOfflinePayment', 'enablePostalDelivery', 'enableDirectPickup', 'prebookingOpen', 'closedMessage', 'formFields', 'askDarulHudaStudent', 'requireCampusSelection', 'updatedAt']) &&
+            (data.regularPrice is int || data.regularPrice is float) && data.regularPrice >= 0 && data.regularPrice <= 100000 &&
+            (data.prebookPrice is int || data.prebookPrice is float) && data.prebookPrice >= 0 && data.prebookPrice <= 100000 &&
+            (data.postalCharge is int || data.postalCharge is float) && data.postalCharge >= 0 && data.postalCharge <= 10000 &&
+            data.maxCopies is int && data.maxCopies >= 1 && data.maxCopies <= 1000 &&
+            data.enableOnlinePayment is bool &&
+            data.enableOfflinePayment is bool &&
+            data.enablePostalDelivery is bool &&
+            data.enableDirectPickup is bool &&
+            data.prebookingOpen is bool &&
+            data.closedMessage is string && data.closedMessage.size() <= 1000 &&
+            data.formFields is map &&
+            (!('askDarulHudaStudent' in data) || data.askDarulHudaStudent is bool) &&
+            (!('requireCampusSelection' in data) || data.requireCampusSelection is bool)
+          ) ||
+          (settingId == 'content' &&
+            data.keys().hasAll(['wizardTitle', 'welcomeTitle', 'welcomeTitleMl', 'welcomeSubtitle', 'welcomeSubtitleMl', 'regularPriceLabel', 'prebookPriceLabel', 'prebookOfferBadge', 'instructions', 'whatsappGroupUrl', 'whatsappGroupLabel', 'contactPhones', 'postalDeliveryDescription', 'directPickupDescription', 'offlineInfoEn', 'offlineInfoMl', 'offlineNoticeText', 'importantNotice', 'importantNoticeMl', 'buttonLabels', 'updatedAt']) &&
+            data.keys().hasOnly(['wizardTitle', 'welcomeTitle', 'welcomeTitleMl', 'welcomeSubtitle', 'welcomeSubtitleMl', 'regularPriceLabel', 'prebookPriceLabel', 'prebookOfferBadge', 'instructions', 'whatsappGroupUrl', 'whatsappGroupLabel', 'contactPhones', 'postalDeliveryDescription', 'directPickupDescription', 'offlineInfoEn', 'offlineInfoMl', 'offlineNoticeText', 'importantNotice', 'importantNoticeMl', 'buttonLabels', 'studentQuestionEn', 'studentQuestionMl', 'studentYesLabel', 'studentYesLabelMl', 'studentNoLabel', 'studentNoLabelMl', 'campusSelectLabel', 'campusSelectLabelMl', 'campusSelectPlaceholder', 'updatedAt']) &&
+            data.wizardTitle is string && data.wizardTitle.size() <= 200 &&
+            data.welcomeTitle is string && data.welcomeTitle.size() <= 200 &&
+            data.welcomeTitleMl is string && data.welcomeTitleMl.size() <= 200 &&
+            data.welcomeSubtitle is string && data.welcomeSubtitle.size() <= 500 &&
+            data.welcomeSubtitleMl is string && data.welcomeSubtitleMl.size() <= 500 &&
+            data.regularPriceLabel is string && data.regularPriceLabel.size() <= 100 &&
+            data.prebookPriceLabel is string && data.prebookPriceLabel.size() <= 100 &&
+            data.prebookOfferBadge is string && data.prebookOfferBadge.size() <= 100 &&
+            data.instructions is list && data.instructions.size() <= 30 &&
+            data.whatsappGroupUrl is string && data.whatsappGroupUrl.size() <= 500 &&
+            data.whatsappGroupLabel is string && data.whatsappGroupLabel.size() <= 100 &&
+            data.contactPhones is list && data.contactPhones.size() <= 10 &&
+            data.postalDeliveryDescription is string && data.postalDeliveryDescription.size() <= 300 &&
+            data.directPickupDescription is string && data.directPickupDescription.size() <= 300 &&
+            data.offlineInfoEn is string && data.offlineInfoEn.size() <= 1000 &&
+            data.offlineInfoMl is string && data.offlineInfoMl.size() <= 1000 &&
+            data.offlineNoticeText is string && data.offlineNoticeText.size() <= 1000 &&
+            data.importantNotice is string && data.importantNotice.size() <= 1000 &&
+            data.importantNoticeMl is string && data.importantNoticeMl.size() <= 1000 &&
+            data.buttonLabels is map &&
+            (!('studentQuestionEn' in data) || (data.studentQuestionEn is string && data.studentQuestionEn.size() <= 300)) &&
+            (!('studentQuestionMl' in data) || (data.studentQuestionMl is string && data.studentQuestionMl.size() <= 300)) &&
+            (!('studentYesLabel' in data) || (data.studentYesLabel is string && data.studentYesLabel.size() <= 100)) &&
+            (!('studentYesLabelMl' in data) || (data.studentYesLabelMl is string && data.studentYesLabelMl.size() <= 100)) &&
+            (!('studentNoLabel' in data) || (data.studentNoLabel is string && data.studentNoLabel.size() <= 100)) &&
+            (!('studentNoLabelMl' in data) || (data.studentNoLabelMl is string && data.studentNoLabelMl.size() <= 100)) &&
+            (!('campusSelectLabel' in data) || (data.campusSelectLabel is string && data.campusSelectLabel.size() <= 200)) &&
+            (!('campusSelectLabelMl' in data) || (data.campusSelectLabelMl is string && data.campusSelectLabelMl.size() <= 200)) &&
+            (!('campusSelectPlaceholder' in data) || (data.campusSelectPlaceholder is string && data.campusSelectPlaceholder.size() <= 200))
+          ) ||
+          (settingId == 'payment' &&
+            data.keys().hasAll(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
+            data.keys().hasOnly(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
+            data.qrImageUrl is string && data.qrImageUrl.size() <= 2000 &&
+            data.upiId is string && data.upiId.size() <= 200 &&
+            data.upiName is string && data.upiName.size() <= 200 &&
+            data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
+            data.whatsappMessageTemplate is string && data.whatsappMessageTemplate.size() <= 2000
+          ) ||
+          (settingId == 'site' &&
+            data.keys().hasAll(['brandName', 'brandSubtitle', 'logoUrl', 'footerDescription', 'navLinks', 'joinUsLabel', 'joinUsUrl', 'footerNavLinks', 'footerResourceLinks', 'contactAddress', 'contactEmail', 'contactPhone', 'socialLinks', 'themeColors', 'copyrightText', 'madeWithLoveText', 'updatedAt']) &&
+            data.keys().hasOnly(['brandName', 'brandSubtitle', 'logoUrl', 'footerDescription', 'navLinks', 'joinUsLabel', 'joinUsUrl', 'footerNavLinks', 'footerResourceLinks', 'contactAddress', 'contactEmail', 'contactPhone', 'socialLinks', 'themeColors', 'copyrightText', 'madeWithLoveText', 'updatedAt']) &&
+            data.brandName is string && data.brandName.size() <= 100 &&
+            data.brandSubtitle is string && data.brandSubtitle.size() <= 100 &&
+            data.logoUrl is string && data.logoUrl.size() <= 2000 &&
+            data.footerDescription is string && data.footerDescription.size() <= 1000 &&
+            data.navLinks is list && data.navLinks.size() <= 20 &&
+            data.joinUsLabel is string && data.joinUsLabel.size() <= 50 &&
+            data.joinUsUrl is string && data.joinUsUrl.size() <= 500 &&
+            data.footerNavLinks is list && data.footerNavLinks.size() <= 20 &&
+            data.footerResourceLinks is list && data.footerResourceLinks.size() <= 20 &&
+            data.contactAddress is string && data.contactAddress.size() <= 500 &&
+            data.contactEmail is string && data.contactEmail.size() <= 200 &&
+            data.contactPhone is string && data.contactPhone.size() <= 50 &&
+            data.socialLinks is map &&
+            data.themeColors is map &&
+            data.copyrightText is string && data.copyrightText.size() <= 200 &&
+            data.madeWithLoveText is string && data.madeWithLoveText.size() <= 100
+          )
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    // Public settings & content: publicly readable, strictly admin-writable
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update: if isValidId(settingId) && isValidSetting(settingId, incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Bookings: public can CREATE only (with pending status & server timestamps);
+    // only admins can read, update, or delete (PII isolation).
+    match /bookings/{bookingDocId} {
+      allow get: if isValidId(bookingDocId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(bookingDocId) &&
+        isValidBooking(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().paymentStatus == 'pending' &&
+            incoming().deliveryStatus == 'pending' &&
+            incoming().notes == ''
+          )
+        );
+
+      allow update: if isValidId(bookingDocId) &&
+        isAdmin() &&
+        isValidBooking(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingId', 'fullName', 'place', 'phone', 'phone2',
+          'address', 'postOffice', 'pinCode', 'copies', 'pricePerCopy', 'regularPrice',
+          'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
+          'paymentStatus', 'deliveryStatus', 'notes',
+          'isDarulHudaStudent', 'campusId', 'campusName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(bookingDocId) && isAdmin();
+    }
+
+    // Campuses: active campuses are publicly readable; all CRUD restricted to admins
+    match /campuses/{campusId} {
+      allow get: if isValidId(campusId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+
+      allow create: if isValidId(campusId) &&
+        isAdmin() &&
+        isValidCampus(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(campusId) &&
+        isAdmin() &&
+        isValidCampus(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameMl', 'active', 'order', 'updatedAt']);
+
+      allow delete: if isValidId(campusId) && isAdmin();
+    }
+
+    // Atomic sequential booking counter, campus seed marker, & first-admin claim lock
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && (
+        counterId == 'bookings' ||
+        (counterId == 'admin_bootstrap' && isSignedIn()) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isValidId(counterId) &&
+        isValidCounter(incoming()) && (
+          (counterId == 'bookings' && (isAdmin() || incoming().lastNumber == 1)) ||
+          (counterId == 'campuses_seed' && isAdmin()) ||
+          (
+            counterId == 'admin_bootstrap' &&
+            isSignedIn() &&
+            incoming().lastNumber == 1 && (
+              isAdmin() || (
+                !exists(/databases/$(database)/documents/counters/admin_bootstrap) &&
+                existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(counterId) &&
+        isValidCounter(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastNumber']) && (
+          (counterId == 'bookings' && (isAdmin() || incoming().lastNumber == existing().lastNumber + 1)) ||
+          (counterId == 'campuses_seed' && isAdmin())
+        );
+
+      allow delete: if isValidId(counterId) && isAdmin() && counterId != 'admin_bootstrap';
+    }
+
+    // Admins collection: UID-keyed admin roster
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (
+        (isSignedIn() && request.auth.uid == adminUid) || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminUid) &&
+        isSignedIn() &&
+        isValidAdminUser(incoming(), adminUid) &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == adminUid && (isBootstrappedAdmin() || isInvitedAdmin())) ||
+          (
+            request.auth.uid == adminUid &&
+            incoming().role == 'super_admin' &&
+            incoming().addedBy == 'first_claim' &&
+            !exists(/databases/$(database)/documents/counters/admin_bootstrap) &&
+            existsAfter(/databases/$(database)/documents/counters/admin_bootstrap)
+          )
+        );
+
+      allow update: if isValidId(adminUid) &&
+        isAdmin() &&
+        isValidAdminUser(incoming(), adminUid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role']);
+
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // Admin email invites collection
+    match /adminInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email != null && inviteId == request.auth.token.email.lower().replace('[^a-z0-9]', '_'))
+      );
+      allow list: if isAdmin();
+
+      allow create: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
+
+      allow delete: if isValidId(inviteId) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email != null && inviteId == request.auth.token.email.lower().replace('[^a-z0-9]', '_'))
+      );
+    }
+
+    // Startup connection validation check doc
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+  }
+}

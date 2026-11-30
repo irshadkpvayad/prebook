@@ -1,0 +1,6 @@
+{
+  "name": "Al-HUDA Pre-booking | Darul Huda Students Union",
+  "description": "Official pre-booking portal and administration console for Al-HUDA publication by Darul Huda Students Union.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
