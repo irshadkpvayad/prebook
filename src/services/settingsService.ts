@@ -22,6 +22,20 @@ import type {
 
 export type SettingKey = 'pricing' | 'content' | 'payment' | 'site';
 
+function sanitizeImageUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (
+    val.startsWith('https://') ||
+    val.startsWith('http://') ||
+    val.startsWith('/') ||
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(val)
+  ) {
+    return val;
+  }
+  return '';
+}
+
 function normalizeSnapshotData<T>(key: SettingKey, raw: Record<string, unknown>, fallback: T): T {
   // If a pre-rebrand document exists in Firestore without the new schema keys,
   // merge safely with the new defaults so the public site immediately reflects Al-HUDA.
@@ -257,7 +271,7 @@ function buildStrictSettingPayload(
   if (key === 'payment') {
     const d = data as PaymentSettings;
     return {
-      qrImageUrl: String(d.qrImageUrl || '').slice(0, 2000),
+      qrImageUrl: sanitizeImageUrl(d.qrImageUrl).slice(0, 400000),
       upiId: String(d.upiId || '').slice(0, 200),
       upiName: String(d.upiName || '').slice(0, 200),
       whatsappNumber: String(d.whatsappNumber || '').slice(0, 30),
@@ -269,7 +283,7 @@ function buildStrictSettingPayload(
   return {
     brandName: String(d.brandName || '').slice(0, 100),
     brandSubtitle: String(d.brandSubtitle || '').slice(0, 100),
-    logoUrl: String(d.logoUrl || '').slice(0, 2000),
+    logoUrl: sanitizeImageUrl(d.logoUrl).slice(0, 400000),
     footerDescription: String(d.footerDescription || '').slice(0, 1000),
     navLinks: (d.navLinks || []).slice(0, 20),
     joinUsLabel: String(d.joinUsLabel || '').slice(0, 50),

@@ -149,6 +149,23 @@ export const PaymentSettingsPage: React.FC = () => {
                 </button>
               )}
             </div>
+            <div>
+              <input
+                type="url"
+                value={
+                  form.qrImageUrl.startsWith('data:') ? '' : form.qrImageUrl
+                }
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, qrImageUrl: e.target.value.trim() }))
+                }
+                placeholder={
+                  form.qrImageUrl.startsWith('data:')
+                    ? 'Uploaded QR image active (or paste an HTTPS / R2 image URL to replace)'
+                    : 'Or paste public QR Image URL (e.g. Cloudflare R2 / CDN https://...)'
+                }
+                className="w-full max-w-md px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 placeholder:text-slate-400"
+              />
+            </div>
           </div>
         </div>
       </div>

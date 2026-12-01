@@ -192,30 +192,47 @@ export const SiteContentPage: React.FC = () => {
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
             <BrandEmblem logoUrl={form.logoUrl} size="md" />
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-50 text-[#0F766E] hover:bg-teal-100 text-xs font-semibold cursor-pointer">
-                <Upload className="w-4 h-4" />
-                <span>
-                  {uploading ? `Uploading ${progress}%...` : 'Upload Logo'}
-                </span>
+            <div className="flex-1 space-y-2.5 w-full">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-50 text-[#0F766E] hover:bg-teal-100 text-xs font-semibold cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  <span>
+                    {uploading ? `Uploading ${progress}%...` : 'Upload Logo'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoUpload}
+                    disabled={uploading}
+                    className="hidden"
+                  />
+                </label>
+                {form.logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, logoUrl: '' }))}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 text-[#DC2626] hover:bg-red-50 text-xs font-semibold"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Use Default Emblem</span>
+                  </button>
+                )}
+              </div>
+              <div>
                 <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleLogoUpload}
-                  disabled={uploading}
-                  className="hidden"
+                  type="url"
+                  value={form.logoUrl.startsWith('data:') ? '' : form.logoUrl}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, logoUrl: e.target.value.trim() }))
+                  }
+                  placeholder={
+                    form.logoUrl.startsWith('data:')
+                      ? 'Uploaded logo active (or paste an HTTPS / R2 image URL to replace)'
+                      : 'Or paste public Logo URL (e.g. Cloudflare R2 / CDN https://...)'
+                  }
+                  className="w-full max-w-md px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 placeholder:text-slate-400"
                 />
-              </label>
-              {form.logoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setForm((p) => ({ ...p, logoUrl: '' }))}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 text-[#DC2626] hover:bg-red-50 text-xs font-semibold"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Use Default Emblem</span>
-                </button>
-              )}
+              </div>
             </div>
           </div>
 

@@ -235,7 +235,7 @@ service cloud.firestore {
           (settingId == 'payment' &&
             data.keys().hasAll(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
             data.keys().hasOnly(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
-            data.qrImageUrl is string && data.qrImageUrl.size() <= 2000 &&
+            data.qrImageUrl is string && data.qrImageUrl.size() <= 400000 &&
             data.upiId is string && data.upiId.size() <= 200 &&
             data.upiName is string && data.upiName.size() <= 200 &&
             data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
@@ -246,7 +246,7 @@ service cloud.firestore {
             data.keys().hasOnly(['brandName', 'brandSubtitle', 'logoUrl', 'footerDescription', 'navLinks', 'joinUsLabel', 'joinUsUrl', 'footerNavLinks', 'footerResourceLinks', 'contactAddress', 'contactEmail', 'contactPhone', 'socialLinks', 'themeColors', 'copyrightText', 'madeWithLoveText', 'updatedAt']) &&
             data.brandName is string && data.brandName.size() <= 100 &&
             data.brandSubtitle is string && data.brandSubtitle.size() <= 100 &&
-            data.logoUrl is string && data.logoUrl.size() <= 2000 &&
+            data.logoUrl is string && data.logoUrl.size() <= 400000 &&
             data.footerDescription is string && data.footerDescription.size() <= 1000 &&
             data.navLinks is list && data.navLinks.size() <= 20 &&
             data.joinUsLabel is string && data.joinUsLabel.size() <= 50 &&
