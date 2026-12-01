@@ -151,6 +151,10 @@ function buildStrictSettingPayload(
         d.requireAdmissionNumber === undefined
           ? true
           : Boolean(d.requireAdmissionNumber),
+      requireDepartmentSelection:
+        d.requireDepartmentSelection === undefined
+          ? true
+          : Boolean(d.requireDepartmentSelection),
       requireClassSelection:
         d.requireClassSelection === undefined
           ? true
@@ -216,6 +220,26 @@ function buildStrictSettingPayload(
       ).slice(0, 200),
       admissionNumberPlaceholder: String(
         d.admissionNumberPlaceholder ?? DEFAULT_CONTENT.admissionNumberPlaceholder
+      ).slice(0, 200),
+      enrollmentNumberLabel: String(
+        d.enrollmentNumberLabel ?? DEFAULT_CONTENT.enrollmentNumberLabel
+      ).slice(0, 200),
+      enrollmentNumberLabelMl: String(
+        d.enrollmentNumberLabelMl ?? DEFAULT_CONTENT.enrollmentNumberLabelMl
+      ).slice(0, 200),
+      enrollmentNumberPlaceholder: String(
+        d.enrollmentNumberPlaceholder ??
+          DEFAULT_CONTENT.enrollmentNumberPlaceholder
+      ).slice(0, 200),
+      departmentSelectLabel: String(
+        d.departmentSelectLabel ?? DEFAULT_CONTENT.departmentSelectLabel
+      ).slice(0, 200),
+      departmentSelectLabelMl: String(
+        d.departmentSelectLabelMl ?? DEFAULT_CONTENT.departmentSelectLabelMl
+      ).slice(0, 200),
+      departmentSelectPlaceholder: String(
+        d.departmentSelectPlaceholder ??
+          DEFAULT_CONTENT.departmentSelectPlaceholder
       ).slice(0, 200),
       classSelectLabel: String(
         d.classSelectLabel ?? DEFAULT_CONTENT.classSelectLabel
@@ -310,10 +334,13 @@ export async function seedDefaultsIfMissing(): Promise<void> {
             (raw.askDarulHudaStudent === undefined ||
               raw.requireCampusSelection === undefined ||
               raw.requireAdmissionNumber === undefined ||
+              raw.requireDepartmentSelection === undefined ||
               raw.requireClassSelection === undefined)) ||
           (entry.key === 'content' &&
             (raw.studentQuestionEn === undefined ||
               raw.admissionNumberLabel === undefined ||
+              raw.enrollmentNumberLabel === undefined ||
+              raw.departmentSelectLabel === undefined ||
               raw.classSelectLabel === undefined ||
               needsQuestionUpgrade));
         if (needsFullReset) {

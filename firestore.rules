@@ -64,7 +64,7 @@ service cloud.firestore {
           'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
           'paymentStatus', 'deliveryStatus', 'notes',
           'isDarulHudaStudent', 'campusId', 'campusName',
-          'admissionNumber', 'classId', 'className',
+          'admissionNumber', 'classId', 'className', 'departmentId', 'departmentName',
           'createdAt', 'updatedAt'
         ]) &&
         data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 40 && data.bookingId.matches('^[A-Z0-9\\-]+$') &&
@@ -91,6 +91,8 @@ service cloud.firestore {
         (!('admissionNumber' in data) || data.admissionNumber == null || (data.admissionNumber is string && data.admissionNumber.size() <= 50)) &&
         (!('classId' in data) || data.classId == null || (data.classId is string && data.classId.size() <= 128)) &&
         (!('className' in data) || data.className == null || (data.className is string && data.className.size() <= 200)) &&
+        (!('departmentId' in data) || data.departmentId == null || (data.departmentId is string && data.departmentId.size() <= 128)) &&
+        (!('departmentName' in data) || data.departmentName == null || (data.departmentName is string && data.departmentName.size() <= 200)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -107,6 +109,19 @@ service cloud.firestore {
     }
 
     function isValidStudentClass(data) {
+      return data.keys().hasAll(['name', 'nameMl', 'campusIds', 'active', 'order', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'nameMl', 'campusIds', 'active', 'order', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.nameMl is string && data.nameMl.size() <= 200 &&
+        data.campusIds is list && data.campusIds.size() <= 500 &&
+        (data.campusIds.size() == 0 || (data.campusIds[0] is string && data.campusIds[0].size() >= 1 && data.campusIds[0].size() <= 128)) &&
+        data.active is bool &&
+        data.order is int && data.order >= 0 && data.order <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepartment(data) {
       return data.keys().hasAll(['name', 'nameMl', 'campusIds', 'active', 'order', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['name', 'nameMl', 'campusIds', 'active', 'order', 'createdAt', 'updatedAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
@@ -154,7 +169,7 @@ service cloud.firestore {
         (
           (settingId == 'pricing' &&
             data.keys().hasAll(['regularPrice', 'prebookPrice', 'postalCharge', 'maxCopies', 'enableOnlinePayment', 'enableOfflinePayment', 'enablePostalDelivery', 'enableDirectPickup', 'prebookingOpen', 'closedMessage', 'formFields', 'updatedAt']) &&
-            data.keys().hasOnly(['regularPrice', 'prebookPrice', 'postalCharge', 'maxCopies', 'enableOnlinePayment', 'enableOfflinePayment', 'enablePostalDelivery', 'enableDirectPickup', 'prebookingOpen', 'closedMessage', 'formFields', 'askDarulHudaStudent', 'requireCampusSelection', 'requireAdmissionNumber', 'requireClassSelection', 'updatedAt']) &&
+            data.keys().hasOnly(['regularPrice', 'prebookPrice', 'postalCharge', 'maxCopies', 'enableOnlinePayment', 'enableOfflinePayment', 'enablePostalDelivery', 'enableDirectPickup', 'prebookingOpen', 'closedMessage', 'formFields', 'askDarulHudaStudent', 'requireCampusSelection', 'requireAdmissionNumber', 'requireClassSelection', 'requireDepartmentSelection', 'updatedAt']) &&
             (data.regularPrice is int || data.regularPrice is float) && data.regularPrice >= 0 && data.regularPrice <= 100000 &&
             (data.prebookPrice is int || data.prebookPrice is float) && data.prebookPrice >= 0 && data.prebookPrice <= 100000 &&
             (data.postalCharge is int || data.postalCharge is float) && data.postalCharge >= 0 && data.postalCharge <= 10000 &&
@@ -169,11 +184,12 @@ service cloud.firestore {
             (!('askDarulHudaStudent' in data) || data.askDarulHudaStudent is bool) &&
             (!('requireCampusSelection' in data) || data.requireCampusSelection is bool) &&
             (!('requireAdmissionNumber' in data) || data.requireAdmissionNumber is bool) &&
-            (!('requireClassSelection' in data) || data.requireClassSelection is bool)
+            (!('requireClassSelection' in data) || data.requireClassSelection is bool) &&
+            (!('requireDepartmentSelection' in data) || data.requireDepartmentSelection is bool)
           ) ||
           (settingId == 'content' &&
             data.keys().hasAll(['wizardTitle', 'welcomeTitle', 'welcomeTitleMl', 'welcomeSubtitle', 'welcomeSubtitleMl', 'regularPriceLabel', 'prebookPriceLabel', 'prebookOfferBadge', 'instructions', 'whatsappGroupUrl', 'whatsappGroupLabel', 'contactPhones', 'postalDeliveryDescription', 'directPickupDescription', 'offlineInfoEn', 'offlineInfoMl', 'offlineNoticeText', 'importantNotice', 'importantNoticeMl', 'buttonLabels', 'updatedAt']) &&
-            data.keys().hasOnly(['wizardTitle', 'welcomeTitle', 'welcomeTitleMl', 'welcomeSubtitle', 'welcomeSubtitleMl', 'regularPriceLabel', 'prebookPriceLabel', 'prebookOfferBadge', 'instructions', 'whatsappGroupUrl', 'whatsappGroupLabel', 'contactPhones', 'postalDeliveryDescription', 'directPickupDescription', 'offlineInfoEn', 'offlineInfoMl', 'offlineNoticeText', 'importantNotice', 'importantNoticeMl', 'buttonLabels', 'studentQuestionEn', 'studentQuestionMl', 'studentYesLabel', 'studentYesLabelMl', 'studentNoLabel', 'studentNoLabelMl', 'campusSelectLabel', 'campusSelectLabelMl', 'campusSelectPlaceholder', 'admissionNumberLabel', 'admissionNumberLabelMl', 'admissionNumberPlaceholder', 'classSelectLabel', 'classSelectLabelMl', 'classSelectPlaceholder', 'updatedAt']) &&
+            data.keys().hasOnly(['wizardTitle', 'welcomeTitle', 'welcomeTitleMl', 'welcomeSubtitle', 'welcomeSubtitleMl', 'regularPriceLabel', 'prebookPriceLabel', 'prebookOfferBadge', 'instructions', 'whatsappGroupUrl', 'whatsappGroupLabel', 'contactPhones', 'postalDeliveryDescription', 'directPickupDescription', 'offlineInfoEn', 'offlineInfoMl', 'offlineNoticeText', 'importantNotice', 'importantNoticeMl', 'buttonLabels', 'studentQuestionEn', 'studentQuestionMl', 'studentYesLabel', 'studentYesLabelMl', 'studentNoLabel', 'studentNoLabelMl', 'campusSelectLabel', 'campusSelectLabelMl', 'campusSelectPlaceholder', 'admissionNumberLabel', 'admissionNumberLabelMl', 'admissionNumberPlaceholder', 'enrollmentNumberLabel', 'enrollmentNumberLabelMl', 'enrollmentNumberPlaceholder', 'classSelectLabel', 'classSelectLabelMl', 'classSelectPlaceholder', 'departmentSelectLabel', 'departmentSelectLabelMl', 'departmentSelectPlaceholder', 'updatedAt']) &&
             data.wizardTitle is string && data.wizardTitle.size() <= 200 &&
             data.welcomeTitle is string && data.welcomeTitle.size() <= 200 &&
             data.welcomeTitleMl is string && data.welcomeTitleMl.size() <= 200 &&
@@ -206,9 +222,15 @@ service cloud.firestore {
             (!('admissionNumberLabel' in data) || (data.admissionNumberLabel is string && data.admissionNumberLabel.size() <= 200)) &&
             (!('admissionNumberLabelMl' in data) || (data.admissionNumberLabelMl is string && data.admissionNumberLabelMl.size() <= 200)) &&
             (!('admissionNumberPlaceholder' in data) || (data.admissionNumberPlaceholder is string && data.admissionNumberPlaceholder.size() <= 200)) &&
+            (!('enrollmentNumberLabel' in data) || (data.enrollmentNumberLabel is string && data.enrollmentNumberLabel.size() <= 200)) &&
+            (!('enrollmentNumberLabelMl' in data) || (data.enrollmentNumberLabelMl is string && data.enrollmentNumberLabelMl.size() <= 200)) &&
+            (!('enrollmentNumberPlaceholder' in data) || (data.enrollmentNumberPlaceholder is string && data.enrollmentNumberPlaceholder.size() <= 200)) &&
             (!('classSelectLabel' in data) || (data.classSelectLabel is string && data.classSelectLabel.size() <= 200)) &&
             (!('classSelectLabelMl' in data) || (data.classSelectLabelMl is string && data.classSelectLabelMl.size() <= 200)) &&
-            (!('classSelectPlaceholder' in data) || (data.classSelectPlaceholder is string && data.classSelectPlaceholder.size() <= 200))
+            (!('classSelectPlaceholder' in data) || (data.classSelectPlaceholder is string && data.classSelectPlaceholder.size() <= 200)) &&
+            (!('departmentSelectLabel' in data) || (data.departmentSelectLabel is string && data.departmentSelectLabel.size() <= 200)) &&
+            (!('departmentSelectLabelMl' in data) || (data.departmentSelectLabelMl is string && data.departmentSelectLabelMl.size() <= 200)) &&
+            (!('departmentSelectPlaceholder' in data) || (data.departmentSelectPlaceholder is string && data.departmentSelectPlaceholder.size() <= 200))
           ) ||
           (settingId == 'payment' &&
             data.keys().hasAll(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
@@ -282,7 +304,7 @@ service cloud.firestore {
           'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
           'paymentStatus', 'deliveryStatus', 'notes',
           'isDarulHudaStudent', 'campusId', 'campusName',
-          'admissionNumber', 'classId', 'className',
+          'admissionNumber', 'classId', 'className', 'departmentId', 'departmentName',
           'updatedAt'
         ]);
 
@@ -329,6 +351,27 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameMl', 'campusIds', 'active', 'order', 'updatedAt']);
 
       allow delete: if isValidId(classId) && isAdmin();
+    }
+
+    // Departments: active departments are publicly readable; all CRUD restricted to admins
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+
+      allow create: if isValidId(departmentId) &&
+        isAdmin() &&
+        isValidDepartment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(departmentId) &&
+        isAdmin() &&
+        isValidDepartment(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameMl', 'campusIds', 'active', 'order', 'updatedAt']);
+
+      allow delete: if isValidId(departmentId) && isAdmin();
     }
 
     // Atomic sequential booking counter, campus seed marker, & first-admin claim lock

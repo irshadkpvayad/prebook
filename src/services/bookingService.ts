@@ -75,6 +75,14 @@ function buildBookingPayload(
       input.isDarulHudaStudent && input.admissionNumber
         ? input.admissionNumber.trim().slice(0, 50)
         : null,
+    departmentId:
+      input.isDarulHudaStudent && input.departmentId
+        ? input.departmentId.trim().slice(0, 128)
+        : null,
+    departmentName:
+      input.isDarulHudaStudent && input.departmentName
+        ? input.departmentName.trim().slice(0, 200)
+        : null,
     classId:
       input.isDarulHudaStudent && input.classId
         ? input.classId.trim().slice(0, 128)
@@ -204,6 +212,14 @@ export async function updateBooking(
       cleanUpdates.admissionNumber = updates.admissionNumber
         ? updates.admissionNumber.trim().slice(0, 50)
         : null;
+    if (updates.departmentId !== undefined)
+      cleanUpdates.departmentId = updates.departmentId
+        ? updates.departmentId.trim().slice(0, 128)
+        : null;
+    if (updates.departmentName !== undefined)
+      cleanUpdates.departmentName = updates.departmentName
+        ? updates.departmentName.trim().slice(0, 200)
+        : null;
     if (updates.classId !== undefined)
       cleanUpdates.classId = updates.classId
         ? updates.classId.trim().slice(0, 128)
@@ -235,6 +251,23 @@ export async function bulkUpdateBookings(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'bookings/bulk');
+  }
+}
+
+export async function bulkDeleteBookings(docIds: string[]): Promise<void> {
+  if (docIds.length === 0) return;
+  const BATCH_LIMIT = 450;
+  try {
+    for (let i = 0; i < docIds.length; i += BATCH_LIMIT) {
+      const chunk = docIds.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, 'bookings', id));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'bookings/bulk-delete');
   }
 }
 

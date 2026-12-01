@@ -29,6 +29,8 @@ export interface Booking {
   campusId?: string | null;
   campusName?: string | null;
   admissionNumber?: string | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
   classId?: string | null;
   className?: string | null;
   createdAt: Timestamp | Date | null;
@@ -58,6 +60,8 @@ export interface BookingInput {
   campusId?: string | null;
   campusName?: string | null;
   admissionNumber?: string | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
   classId?: string | null;
   className?: string | null;
 }
@@ -73,6 +77,17 @@ export interface Campus {
 }
 
 export interface StudentClass {
+  id: string;
+  name: string;
+  nameMl: string;
+  campusIds: string[];
+  active: boolean;
+  order: number;
+  createdAt: Timestamp | Date | null;
+  updatedAt: Timestamp | Date | null;
+}
+
+export interface Department {
   id: string;
   name: string;
   nameMl: string;
@@ -113,6 +128,7 @@ export interface PricingSettings {
   askDarulHudaStudent: boolean;
   requireCampusSelection: boolean;
   requireAdmissionNumber: boolean;
+  requireDepartmentSelection: boolean;
   requireClassSelection: boolean;
   formFields: Record<FormFieldKey, FormFieldConfig>;
   updatedAt?: Timestamp | Date | null;
@@ -157,6 +173,12 @@ export interface ContentSettings {
   admissionNumberLabel: string;
   admissionNumberLabelMl: string;
   admissionNumberPlaceholder: string;
+  enrollmentNumberLabel: string;
+  enrollmentNumberLabelMl: string;
+  enrollmentNumberPlaceholder: string;
+  departmentSelectLabel: string;
+  departmentSelectLabelMl: string;
+  departmentSelectPlaceholder: string;
   classSelectLabel: string;
   classSelectLabelMl: string;
   classSelectPlaceholder: string;

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { SearchableCampusSelect } from '../../components/SearchableCampusSelect';
 import { SearchableClassSelect } from '../../components/SearchableClassSelect';
+import { SearchableDepartmentSelect } from '../../components/SearchableDepartmentSelect';
 import { UpiQrCode } from '../../components/public/UpiQrCode';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
@@ -37,9 +38,11 @@ import {
 } from '../../services/bookingService';
 import { subscribeActiveCampuses } from '../../services/campusService';
 import { subscribeActiveClasses } from '../../services/classService';
+import { subscribeActiveDepartments } from '../../services/departmentService';
 import type {
   Campus,
   DeliveryMethod,
+  Department,
   PaymentMethod,
   PricingSettings,
   StudentClass,
@@ -132,15 +135,21 @@ export const PrebookWizardPage: React.FC = () => {
   const [campusesLoading, setCampusesLoading] = useState(true);
   const [activeClasses, setActiveClasses] = useState<StudentClass[]>([]);
   const [classesLoading, setClassesLoading] = useState(true);
+  const [activeDepartments, setActiveDepartments] = useState<Department[]>([]);
+  const [departmentsLoading, setDepartmentsLoading] = useState(true);
   const [isDarulHudaStudent, setIsDarulHudaStudent] = useState<boolean | null>(
     null
   );
   const [selectedCampusId, setSelectedCampusId] = useState<string | null>(null);
   const [admissionNumber, setAdmissionNumber] = useState<string>('');
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<
+    string | null
+  >(null);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [studentTouched, setStudentTouched] = useState(false);
   const [campusTouched, setCampusTouched] = useState(false);
   const [admissionTouched, setAdmissionTouched] = useState(false);
+  const [departmentTouched, setDepartmentTouched] = useState(false);
   const [classTouched, setClassTouched] = useState(false);
   const [previewBookingId, setPreviewBookingId] =
     useState<string>('ALH-2026-0001');
@@ -158,8 +167,11 @@ export const PrebookWizardPage: React.FC = () => {
     campusId: string | null;
     campusName: string | null;
     admissionNumber: string | null;
+    departmentId: string | null;
+    departmentName: string | null;
     classId: string | null;
     className: string | null;
+    hasDepartments: boolean;
     createdAtText: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -219,9 +231,14 @@ export const PrebookWizardPage: React.FC = () => {
       setActiveClasses(list);
       setClassesLoading(false);
     });
+    const unsubDepartments = subscribeActiveDepartments((list) => {
+      setActiveDepartments(list);
+      setDepartmentsLoading(false);
+    });
     return () => {
       unsubCampuses();
       unsubClasses();
+      unsubDepartments();
     };
   }, []);
 
@@ -240,6 +257,23 @@ export const PrebookWizardPage: React.FC = () => {
     [activeCampuses, selectedCampusId]
   );
 
+  const availableDepartmentsForCampus = useMemo(() => {
+    if (selectedCampusId) {
+      return activeDepartments.filter((dept) =>
+        dept.campusIds.includes(selectedCampusId)
+      );
+    }
+    if (activeCampuses.length === 0 && !pricing.requireCampusSelection) {
+      return activeDepartments;
+    }
+    return [];
+  }, [
+    activeDepartments,
+    selectedCampusId,
+    activeCampuses.length,
+    pricing.requireCampusSelection,
+  ]);
+
   const availableClassesForCampus = useMemo(() => {
     if (selectedCampusId) {
       return activeClasses.filter((cls) =>
@@ -257,16 +291,45 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.requireCampusSelection,
   ]);
 
+  const hasDepartments = availableDepartmentsForCampus.length > 0;
+  const hasClasses = availableClassesForCampus.length > 0;
+  const showDepartmentField = hasDepartments;
+  const showClassField = !(hasDepartments && !hasClasses);
+
+  useEffect(() => {
+    if (
+      selectedDepartmentId &&
+      !departmentsLoading &&
+      !availableDepartmentsForCampus.some((d) => d.id === selectedDepartmentId)
+    ) {
+      setSelectedDepartmentId(null);
+      setDepartmentTouched(false);
+    }
+  }, [availableDepartmentsForCampus, departmentsLoading, selectedDepartmentId]);
+
   useEffect(() => {
     if (
       selectedClassId &&
       !classesLoading &&
-      !availableClassesForCampus.some((cls) => cls.id === selectedClassId)
+      (!showClassField ||
+        !availableClassesForCampus.some((cls) => cls.id === selectedClassId))
     ) {
       setSelectedClassId(null);
       setClassTouched(false);
     }
-  }, [availableClassesForCampus, classesLoading, selectedClassId]);
+  }, [
+    availableClassesForCampus,
+    classesLoading,
+    selectedClassId,
+    showClassField,
+  ]);
+
+  const selectedDepartment = useMemo(
+    () =>
+      availableDepartmentsForCampus.find((d) => d.id === selectedDepartmentId) ||
+      null,
+    [availableDepartmentsForCampus, selectedDepartmentId]
+  );
 
   const selectedClass = useMemo(
     () => availableClassesForCampus.find((c) => c.id === selectedClassId) || null,
@@ -322,10 +385,14 @@ export const PrebookWizardPage: React.FC = () => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
     const trimmed = admissionNumber.trim();
     if (trimmed.length > 50) {
-      return 'Admission number must be 50 characters or fewer.';
+      return hasDepartments
+        ? 'Enrollment number must be 50 characters or fewer.'
+        : 'Admission number must be 50 characters or fewer.';
     }
     if (pricing.requireAdmissionNumber && !trimmed) {
-      return 'Please enter your admission number to continue.';
+      return hasDepartments
+        ? 'Please enter your enrollment number to continue.'
+        : 'Please enter your admission number to continue.';
     }
     return null;
   }, [
@@ -333,10 +400,27 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.requireAdmissionNumber,
     isDarulHudaStudent,
     admissionNumber,
+    hasDepartments,
+  ]);
+
+  const departmentSelectionError = useMemo(() => {
+    if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
+    if (!showDepartmentField) return null;
+    if (!selectedDepartmentId && pricing.requireDepartmentSelection) {
+      return 'Please select your department to continue.';
+    }
+    return null;
+  }, [
+    pricing.askDarulHudaStudent,
+    pricing.requireDepartmentSelection,
+    isDarulHudaStudent,
+    showDepartmentField,
+    selectedDepartmentId,
   ]);
 
   const classSelectionError = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
+    if (!showClassField) return null;
     if (activeCampuses.length > 0 && !selectedCampusId) {
       return null; // Wait for campus selection first
     }
@@ -353,6 +437,7 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.askDarulHudaStudent,
     pricing.requireClassSelection,
     isDarulHudaStudent,
+    showClassField,
     activeCampuses.length,
     selectedCampusId,
     availableClassesForCampus.length,
@@ -364,6 +449,7 @@ export const PrebookWizardPage: React.FC = () => {
     !studentQuestionError &&
     !campusSelectionError &&
     !admissionNumberError &&
+    !departmentSelectionError &&
     !classSelectionError;
 
   const studentSummaryText = useMemo(() => {
@@ -373,8 +459,17 @@ export const PrebookWizardPage: React.FC = () => {
     if (isDarulHudaStudent) {
       const details: string[] = [];
       if (selectedCampus) details.push(selectedCampus.name);
-      if (admissionNumber.trim()) details.push(`Adm: ${admissionNumber.trim()}`);
-      if (selectedClass) details.push(selectedClass.name);
+      if (admissionNumber.trim()) {
+        details.push(
+          `${hasDepartments ? 'Enr' : 'Adm'}: ${admissionNumber.trim()}`
+        );
+      }
+      if (showDepartmentField && selectedDepartment) {
+        details.push(selectedDepartment.name);
+      }
+      if (showClassField && selectedClass) {
+        details.push(selectedClass.name);
+      }
       return details.length > 0 ? `Yes (${details.join(' · ')})` : 'Yes';
     }
     return 'No';
@@ -383,6 +478,10 @@ export const PrebookWizardPage: React.FC = () => {
     isDarulHudaStudent,
     selectedCampus,
     admissionNumber,
+    hasDepartments,
+    showDepartmentField,
+    selectedDepartment,
+    showClassField,
     selectedClass,
   ]);
 
@@ -407,6 +506,7 @@ export const PrebookWizardPage: React.FC = () => {
     setStudentTouched(true);
     setCampusTouched(true);
     setAdmissionTouched(true);
+    setDepartmentTouched(true);
     setClassTouched(true);
     if (!canContinueStep2) return;
     setStep(3);
@@ -434,10 +534,22 @@ export const PrebookWizardPage: React.FC = () => {
       finalIsStudent && admissionNumber.trim()
         ? admissionNumber.trim()
         : null;
+    const finalDepartmentId =
+      finalIsStudent && showDepartmentField && selectedDepartment
+        ? selectedDepartment.id
+        : null;
+    const finalDepartmentName =
+      finalIsStudent && showDepartmentField && selectedDepartment
+        ? selectedDepartment.name
+        : null;
     const finalClassId =
-      finalIsStudent && selectedClass ? selectedClass.id : null;
+      finalIsStudent && showClassField && selectedClass
+        ? selectedClass.id
+        : null;
     const finalClassName =
-      finalIsStudent && selectedClass ? selectedClass.name : null;
+      finalIsStudent && showClassField && selectedClass
+        ? selectedClass.name
+        : null;
 
     setSubmitting(true);
     try {
@@ -461,6 +573,8 @@ export const PrebookWizardPage: React.FC = () => {
           campusId: finalCampusId,
           campusName: finalCampusName,
           admissionNumber: finalAdmissionNumber,
+          departmentId: finalDepartmentId,
+          departmentName: finalDepartmentName,
           classId: finalClassId,
           className: finalClassName,
         },
@@ -481,8 +595,11 @@ export const PrebookWizardPage: React.FC = () => {
         campusId: finalCampusId,
         campusName: finalCampusName,
         admissionNumber: finalAdmissionNumber,
+        departmentId: finalDepartmentId,
+        departmentName: finalDepartmentName,
         classId: finalClassId,
         className: finalClassName,
+        hasDepartments: Boolean(finalIsStudent && hasDepartments),
         createdAtText: new Intl.DateTimeFormat('en-IN', {
           dateStyle: 'medium',
           timeStyle: 'short',
@@ -510,10 +627,12 @@ export const PrebookWizardPage: React.FC = () => {
     setIsDarulHudaStudent(null);
     setSelectedCampusId(null);
     setAdmissionNumber('');
+    setSelectedDepartmentId(null);
     setSelectedClassId(null);
     setStudentTouched(false);
     setCampusTouched(false);
     setAdmissionTouched(false);
+    setDepartmentTouched(false);
     setClassTouched(false);
   };
 
@@ -698,10 +817,24 @@ export const PrebookWizardPage: React.FC = () => {
                     confirmedBooking.admissionNumber && (
                       <div className="flex justify-between gap-4">
                         <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                          Admission No.
+                          {confirmedBooking.hasDepartments ||
+                          confirmedBooking.departmentName
+                            ? 'Enrollment No.'
+                            : 'Admission No.'}
                         </span>
                         <span className="font-medium font-mono-num text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
                           {confirmedBooking.admissionNumber}
+                        </span>
+                      </div>
+                    )}
+                  {confirmedBooking.isDarulHudaStudent &&
+                    confirmedBooking.departmentName && (
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                          Department
+                        </span>
+                        <span className="font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
+                          {confirmedBooking.departmentName}
                         </span>
                       </div>
                     )}
@@ -803,6 +936,8 @@ export const PrebookWizardPage: React.FC = () => {
                       isDarulHudaStudent: confirmedBooking.isDarulHudaStudent,
                       campusName: confirmedBooking.campusName,
                       admissionNumber: confirmedBooking.admissionNumber,
+                      departmentName: confirmedBooking.departmentName,
+                      hasDepartments: confirmedBooking.hasDepartments,
                       className: confirmedBooking.className,
                       createdAtText: confirmedBooking.createdAtText,
                       brandName: site.brandName,
@@ -1291,10 +1426,12 @@ export const PrebookWizardPage: React.FC = () => {
                           setIsDarulHudaStudent(false);
                           setSelectedCampusId(null);
                           setAdmissionNumber('');
+                          setSelectedDepartmentId(null);
                           setSelectedClassId(null);
                           setStudentTouched(true);
                           setCampusTouched(false);
                           setAdmissionTouched(false);
+                          setDepartmentTouched(false);
                           setClassTouched(false);
                         }}
                         className={`rounded-xl px-4 py-3 border text-left transition-all flex items-center justify-between gap-2 ${
@@ -1369,13 +1506,25 @@ export const PrebookWizardPage: React.FC = () => {
                                 setSelectedCampusId(nextCampusId);
                                 setCampusTouched(true);
                                 if (
+                                  selectedDepartmentId &&
+                                  (!nextCampusId ||
+                                    !activeDepartments.some(
+                                      (d) =>
+                                        d.id === selectedDepartmentId &&
+                                        d.campusIds.includes(nextCampusId)
+                                    ))
+                                ) {
+                                  setSelectedDepartmentId(null);
+                                  setDepartmentTouched(false);
+                                }
+                                if (
                                   selectedClassId &&
-                                  nextCampusId &&
-                                  !activeClasses.some(
-                                    (c) =>
-                                      c.id === selectedClassId &&
-                                      c.campusIds.includes(nextCampusId)
-                                  )
+                                  (!nextCampusId ||
+                                    !activeClasses.some(
+                                      (c) =>
+                                        c.id === selectedClassId &&
+                                        c.campusIds.includes(nextCampusId)
+                                    ))
                                 ) {
                                   setSelectedClassId(null);
                                   setClassTouched(false);
@@ -1398,22 +1547,35 @@ export const PrebookWizardPage: React.FC = () => {
                               )}
                           </div>
 
-                          {/* Admission Number & Class Selection */}
+                          {/* Admission / Enrollment Number, Department & Class Selection */}
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div className="space-y-2">
+                            <div
+                              className={`space-y-2 ${
+                                (showDepartmentField && showClassField) ||
+                                (!showDepartmentField && !showClassField)
+                                  ? 'sm:col-span-2'
+                                  : ''
+                              }`}
+                            >
                               <label
                                 htmlFor="admissionNumber"
                                 className="block space-y-0.5"
                               >
                                 <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
-                                  {content.admissionNumberLabel}
+                                  {hasDepartments
+                                    ? content.enrollmentNumberLabel
+                                    : content.admissionNumberLabel}
                                   {pricing.requireAdmissionNumber && (
                                     <span className="text-[#DC2626] ml-1">*</span>
                                   )}
                                 </span>
-                                {content.admissionNumberLabelMl && (
+                                {(hasDepartments
+                                  ? content.enrollmentNumberLabelMl
+                                  : content.admissionNumberLabelMl) && (
                                   <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                                    {content.admissionNumberLabelMl}
+                                    {hasDepartments
+                                      ? content.enrollmentNumberLabelMl
+                                      : content.admissionNumberLabelMl}
                                   </span>
                                 )}
                               </label>
@@ -1428,7 +1590,11 @@ export const PrebookWizardPage: React.FC = () => {
                                   setAdmissionTouched(true);
                                 }}
                                 onBlur={() => setAdmissionTouched(true)}
-                                placeholder={content.admissionNumberPlaceholder}
+                                placeholder={
+                                  hasDepartments
+                                    ? content.enrollmentNumberPlaceholder
+                                    : content.admissionNumberPlaceholder
+                                }
                                 className={`w-full px-4 py-2.5 rounded-xl bg-[#FFFBF5] dark:bg-[#0F0B24] border text-[var(--pub-heading)] dark:text-[#F5F3FF] placeholder:text-[#5B5780]/60 dark:placeholder:text-[#B7B2D9]/50 focus:outline-none focus:ring-2 focus:ring-[#D97706]/40 text-sm tabular-nums ${
                                   admissionTouched && admissionNumberError
                                     ? 'border-[#DC2626]'
@@ -1443,63 +1609,119 @@ export const PrebookWizardPage: React.FC = () => {
                               )}
                             </div>
 
-                            <div className="space-y-2">
-                              <label
-                                htmlFor="class-select"
-                                className="block space-y-0.5"
-                              >
-                                <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
-                                  {content.classSelectLabel}
-                                  {(availableClassesForCampus.length > 0 ||
-                                    pricing.requireClassSelection) && (
-                                    <span className="text-[#DC2626] ml-1">*</span>
-                                  )}
-                                </span>
-                                {content.classSelectLabelMl && (
-                                  <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                                    {content.classSelectLabelMl}
+                            {showDepartmentField && (
+                              <div className="space-y-2">
+                                <label
+                                  htmlFor="department-select"
+                                  className="block space-y-0.5"
+                                >
+                                  <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                    {content.departmentSelectLabel}
+                                    {pricing.requireDepartmentSelection && (
+                                      <span className="text-[#DC2626] ml-1">
+                                        *
+                                      </span>
+                                    )}
                                   </span>
-                                )}
-                              </label>
+                                  {content.departmentSelectLabelMl && (
+                                    <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                      {content.departmentSelectLabelMl}
+                                    </span>
+                                  )}
+                                </label>
 
-                              <SearchableClassSelect
-                                id="class-select"
-                                variant="public"
-                                classes={availableClassesForCampus}
-                                value={selectedClassId}
-                                disabled={
-                                  activeCampuses.length > 0 && !selectedCampusId
-                                }
-                                onChange={(cls) => {
-                                  setSelectedClassId(cls ? cls.id : null);
-                                  setClassTouched(true);
-                                }}
-                                placeholder={
-                                  activeCampuses.length > 0 && !selectedCampusId
-                                    ? 'Select a campus first...'
-                                    : content.classSelectPlaceholder
-                                }
-                                emptyText={
-                                  activeCampuses.length > 0 && !selectedCampusId
-                                    ? 'Select a campus first'
-                                    : 'No classes assigned to this campus'
-                                }
-                                error={
-                                  classTouched && classSelectionError
-                                    ? classSelectionError
-                                    : undefined
-                                }
-                              />
+                                <SearchableDepartmentSelect
+                                  id="department-select"
+                                  variant="public"
+                                  departments={availableDepartmentsForCampus}
+                                  value={selectedDepartmentId}
+                                  disabled={
+                                    activeCampuses.length > 0 && !selectedCampusId
+                                  }
+                                  onChange={(dept) => {
+                                    setSelectedDepartmentId(
+                                      dept ? dept.id : null
+                                    );
+                                    setDepartmentTouched(true);
+                                  }}
+                                  placeholder={content.departmentSelectPlaceholder}
+                                  emptyText="No departments assigned to this campus"
+                                  error={
+                                    departmentTouched && departmentSelectionError
+                                      ? departmentSelectionError
+                                      : undefined
+                                  }
+                                />
 
-                              {classSelectionError &&
-                                (classTouched ||
-                                  (selectedCampusId !== null &&
-                                    availableClassesForCampus.length === 0)) && (
+                                {departmentTouched && departmentSelectionError && (
                                   <p className="text-xs text-[#DC2626]">
-                                    {classSelectionError}
+                                    {departmentSelectionError}
                                   </p>
                                 )}
-                            </div>
+                              </div>
+                            )}
+
+                            {showClassField && (
+                              <div className="space-y-2">
+                                <label
+                                  htmlFor="class-select"
+                                  className="block space-y-0.5"
+                                >
+                                  <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                    {content.classSelectLabel}
+                                    {(availableClassesForCampus.length > 0 ||
+                                      pricing.requireClassSelection) && (
+                                      <span className="text-[#DC2626] ml-1">
+                                        *
+                                      </span>
+                                    )}
+                                  </span>
+                                  {content.classSelectLabelMl && (
+                                    <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                      {content.classSelectLabelMl}
+                                    </span>
+                                  )}
+                                </label>
+
+                                <SearchableClassSelect
+                                  id="class-select"
+                                  variant="public"
+                                  classes={availableClassesForCampus}
+                                  value={selectedClassId}
+                                  disabled={
+                                    activeCampuses.length > 0 && !selectedCampusId
+                                  }
+                                  onChange={(cls) => {
+                                    setSelectedClassId(cls ? cls.id : null);
+                                    setClassTouched(true);
+                                  }}
+                                  placeholder={
+                                    activeCampuses.length > 0 && !selectedCampusId
+                                      ? 'Select a campus first...'
+                                      : content.classSelectPlaceholder
+                                  }
+                                  emptyText={
+                                    activeCampuses.length > 0 && !selectedCampusId
+                                      ? 'Select a campus first'
+                                      : 'No classes assigned to this campus'
+                                  }
+                                  error={
+                                    classTouched && classSelectionError
+                                      ? classSelectionError
+                                      : undefined
+                                  }
+                                />
+
+                                {classSelectionError &&
+                                  (classTouched ||
+                                    (selectedCampusId !== null &&
+                                      availableClassesForCampus.length === 0)) && (
+                                    <p className="text-xs text-[#DC2626]">
+                                      {classSelectionError}
+                                    </p>
+                                  )}
+                              </div>
+                            )}
                           </div>
                         </motion.div>
                       )}

@@ -22,6 +22,7 @@ export const DEFAULT_PRICING: PricingSettings = {
   askDarulHudaStudent: true,
   requireCampusSelection: true,
   requireAdmissionNumber: true,
+  requireDepartmentSelection: true,
   requireClassSelection: true,
   formFields: {
     fullName: {
@@ -140,6 +141,12 @@ export const DEFAULT_CONTENT: ContentSettings = {
   admissionNumberLabel: 'Admission Number',
   admissionNumberLabelMl: 'അഡ്മിഷൻ നമ്പർ',
   admissionNumberPlaceholder: 'Enter your admission number',
+  enrollmentNumberLabel: 'Enrollment Number',
+  enrollmentNumberLabelMl: 'എൻറോൾമെന്റ് നമ്പർ',
+  enrollmentNumberPlaceholder: 'Enter your enrollment number',
+  departmentSelectLabel: 'Select your Department',
+  departmentSelectLabelMl: 'നിങ്ങളുടെ ഡിപ്പാർട്ട്മെന്റ് തിരഞ്ഞെടുക്കുക',
+  departmentSelectPlaceholder: 'Search and choose your department...',
   classSelectLabel: 'Select your Class',
   classSelectLabelMl: 'നിങ്ങളുടെ ക്ലാസ് തിരഞ്ഞെടുക്കുക',
   classSelectPlaceholder: 'Search and choose your class...',

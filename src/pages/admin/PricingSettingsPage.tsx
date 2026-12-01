@@ -377,10 +377,10 @@ export const PricingSettingsPage: React.FC = () => {
               >
                 <div>
                   <div className="font-semibold text-slate-800">
-                    Admission Number required when answer is Yes
+                    Admission / Enrollment Number required when answer is Yes
                   </div>
                   <div className="text-xs text-[#64748B] mt-0.5">
-                    Requires Darul Huda students to enter their admission number
+                    Requires Darul Huda students to enter their admission number (automatically shows Enrollment Number if the campus has departments)
                   </div>
                 </div>
                 <input
@@ -406,10 +406,39 @@ export const PricingSettingsPage: React.FC = () => {
               >
                 <div>
                   <div className="font-semibold text-slate-800">
+                    Department selection required when campus has departments
+                  </div>
+                  <div className="text-xs text-[#64748B] mt-0.5">
+                    Hidden automatically on campuses with no departments assigned
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!form.askDarulHudaStudent}
+                  checked={form.requireDepartmentSelection}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      requireDepartmentSelection: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 mt-0.5 accent-[#0D9488] rounded shrink-0"
+                />
+              </label>
+
+              <label
+                className={`flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                  form.askDarulHudaStudent
+                    ? 'cursor-pointer'
+                    : 'opacity-50 cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold text-slate-800">
                     Class selection required when answer is Yes
                   </div>
                   <div className="text-xs text-[#64748B] mt-0.5">
-                    If a campus has no assigned classes, turning this off allows continuing without a class
+                    Hidden automatically when a campus only has departments and no classes
                   </div>
                 </div>
                 <input

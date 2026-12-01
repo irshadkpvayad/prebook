@@ -20,10 +20,12 @@ import {
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { SearchableCampusSelect } from '../../components/SearchableCampusSelect';
 import { SearchableClassSelect } from '../../components/SearchableClassSelect';
+import { SearchableDepartmentSelect } from '../../components/SearchableDepartmentSelect';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { useBookings } from '../../hooks/useBookings';
 import {
+  bulkDeleteBookings,
   bulkUpdateBookings,
   createBooking,
   deleteBooking,
@@ -31,11 +33,13 @@ import {
 } from '../../services/bookingService';
 import { subscribeAllCampuses } from '../../services/campusService';
 import { subscribeAllClasses } from '../../services/classService';
+import { subscribeAllDepartments } from '../../services/departmentService';
 import type {
   Booking,
   Campus,
   DeliveryMethod,
   DeliveryStatus,
+  Department,
   PaymentMethod,
   PaymentStatus,
   StudentClass,
@@ -71,6 +75,8 @@ interface EditableBookingState {
   campusId: string | null;
   campusName: string | null;
   admissionNumber: string;
+  departmentId: string | null;
+  departmentName: string | null;
   classId: string | null;
   className: string | null;
 }
@@ -82,6 +88,7 @@ export const BookingsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [campuses, setCampuses] = useState<Campus[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [classes, setClasses] = useState<StudentClass[]>([]);
 
   // Search & Filters
@@ -97,6 +104,10 @@ export const BookingsPage: React.FC = () => {
   const [campusDropdownOpen, setCampusDropdownOpen] = useState(false);
   const [campusFilterQuery, setCampusFilterQuery] = useState('');
   const campusFilterRef = useRef<HTMLDivElement>(null);
+  const [selectedDepartmentIds, setSelectedDepartmentIds] = useState<string[]>([]);
+  const [departmentDropdownOpen, setDepartmentDropdownOpen] = useState(false);
+  const [departmentFilterQuery, setDepartmentFilterQuery] = useState('');
+  const departmentFilterRef = useRef<HTMLDivElement>(null);
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [classDropdownOpen, setClassDropdownOpen] = useState(false);
   const [classFilterQuery, setClassFilterQuery] = useState('');
@@ -110,6 +121,7 @@ export const BookingsPage: React.FC = () => {
   // Selection & Bulk Actions
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Side Drawer (Edit or Manual Create)
   const [drawerMode, setDrawerMode] = useState<'edit' | 'create' | null>(null);
@@ -126,17 +138,20 @@ export const BookingsPage: React.FC = () => {
 
   useEffect(() => {
     const unsubCampuses = subscribeAllCampuses(setCampuses);
+    const unsubDepartments = subscribeAllDepartments(setDepartments);
     const unsubClasses = subscribeAllClasses(setClasses);
     return () => {
       unsubCampuses();
+      unsubDepartments();
       unsubClasses();
     };
   }, []);
 
-  // Sync initial / incoming URL query params (from Dashboard / Campuses / Classes links)
+  // Sync initial / incoming URL query params (from Dashboard / Campuses / Departments / Classes links)
   useEffect(() => {
     const pStudent = searchParams.get('student');
     const pCampus = searchParams.get('campusId');
+    const pDept = searchParams.get('departmentId');
     const pClass = searchParams.get('classId');
     let hasParam = false;
     if (pStudent === 'yes' || pStudent === 'no' || pStudent === 'unknown') {
@@ -145,6 +160,10 @@ export const BookingsPage: React.FC = () => {
     }
     if (pCampus) {
       setSelectedCampusIds(pCampus.split(',').filter(Boolean));
+      hasParam = true;
+    }
+    if (pDept) {
+      setSelectedDepartmentIds(pDept.split(',').filter(Boolean));
       hasParam = true;
     }
     if (pClass) {
@@ -165,6 +184,12 @@ export const BookingsPage: React.FC = () => {
         setCampusDropdownOpen(false);
       }
       if (
+        departmentFilterRef.current &&
+        !departmentFilterRef.current.contains(e.target as Node)
+      ) {
+        setDepartmentDropdownOpen(false);
+      }
+      if (
         classFilterRef.current &&
         !classFilterRef.current.contains(e.target as Node)
       ) {
@@ -178,6 +203,11 @@ export const BookingsPage: React.FC = () => {
   const campusIdSet = useMemo(
     () => new Set(campuses.map((c) => c.id)),
     [campuses]
+  );
+
+  const departmentIdSet = useMemo(
+    () => new Set(departments.map((d) => d.id)),
+    [departments]
   );
 
   const classIdSet = useMemo(
@@ -195,6 +225,16 @@ export const BookingsPage: React.FC = () => {
     );
   }, [campuses, campusFilterQuery]);
 
+  const filteredDepartmentOptions = useMemo(() => {
+    const q = departmentFilterQuery.trim().toLowerCase();
+    if (!q) return departments;
+    return departments.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.nameMl && d.nameMl.toLowerCase().includes(q))
+    );
+  }, [departments, departmentFilterQuery]);
+
   const filteredClassOptions = useMemo(() => {
     const q = classFilterQuery.trim().toLowerCase();
     if (!q) return classes;
@@ -205,10 +245,22 @@ export const BookingsPage: React.FC = () => {
     );
   }, [classes, classFilterQuery]);
 
+  const availableDrawerDepartments = useMemo(() => {
+    if (!formState?.campusId) return departments;
+    return departments.filter((d) => d.campusIds.includes(formState.campusId!));
+  }, [departments, formState?.campusId]);
+
   const availableDrawerClasses = useMemo(() => {
     if (!formState?.campusId) return classes;
     return classes.filter((c) => c.campusIds.includes(formState.campusId!));
   }, [classes, formState?.campusId]);
+
+  const drawerCampusHasDepartments = useMemo(() => {
+    if (formState?.campusId) {
+      return departments.some((d) => d.campusIds.includes(formState.campusId!));
+    }
+    return Boolean(formState?.departmentId || formState?.departmentName);
+  }, [departments, formState?.campusId, formState?.departmentId, formState?.departmentName]);
 
   const filteredBookings = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -217,7 +269,7 @@ export const BookingsPage: React.FC = () => {
 
     return bookings.filter((b) => {
       if (q) {
-        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''} ${b.admissionNumber || ''} ${b.className || ''}`.toLowerCase();
+        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''} ${b.admissionNumber || ''} ${b.departmentName || ''} ${b.className || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (
@@ -267,6 +319,18 @@ export const BookingsPage: React.FC = () => {
           return false;
         }
       }
+      if (studentFilter !== 'no' && selectedDepartmentIds.length > 0) {
+        const matchesUnknown =
+          selectedDepartmentIds.includes('__unknown__') &&
+          b.isDarulHudaStudent === true &&
+          (!b.departmentId || !departmentIdSet.has(b.departmentId));
+        const matchesSpecific =
+          Boolean(b.departmentId) &&
+          selectedDepartmentIds.includes(b.departmentId!);
+        if (!matchesUnknown && !matchesSpecific) {
+          return false;
+        }
+      }
       if (studentFilter !== 'no' && selectedClassIds.length > 0) {
         const matchesUnknown =
           selectedClassIds.includes('__unknown__') &&
@@ -303,6 +367,8 @@ export const BookingsPage: React.FC = () => {
     studentFilter,
     selectedCampusIds,
     campusIdSet,
+    selectedDepartmentIds,
+    departmentIdSet,
     selectedClassIds,
     classIdSet,
     placeFilter,
@@ -365,6 +431,8 @@ export const BookingsPage: React.FC = () => {
       campusId: b.campusId || null,
       campusName: b.campusName || null,
       admissionNumber: b.admissionNumber || '',
+      departmentId: b.departmentId || null,
+      departmentName: b.departmentName || null,
       classId: b.classId || null,
       className: b.className || null,
     });
@@ -396,6 +464,8 @@ export const BookingsPage: React.FC = () => {
       campusId: null,
       campusName: null,
       admissionNumber: '',
+      departmentId: null,
+      departmentName: null,
       classId: null,
       className: null,
     });
@@ -454,6 +524,12 @@ export const BookingsPage: React.FC = () => {
           formState.isDarulHudaStudent === true
             ? formState.admissionNumber.trim()
             : '',
+        departmentId:
+          formState.isDarulHudaStudent === true ? formState.departmentId : null,
+        departmentName:
+          formState.isDarulHudaStudent === true
+            ? formState.departmentName
+            : null,
         classId:
           formState.isDarulHudaStudent === true ? formState.classId : null,
         className:
@@ -523,6 +599,26 @@ export const BookingsPage: React.FC = () => {
     }
   };
 
+  const handleBulkDeleteConfirm = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await bulkDeleteBookings(selectedIds);
+      showToast(`Deleted ${selectedIds.length} booking(s).`, 'success');
+      if (activeDocId && selectedIds.includes(activeDocId)) {
+        setDrawerMode(null);
+        setFormState(null);
+      }
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+    } catch (err) {
+      console.error(err);
+      showToast('Bulk delete failed.', 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const resetFilters = () => {
     setSearch('');
     setPaymentStatusFilter('all');
@@ -531,6 +627,7 @@ export const BookingsPage: React.FC = () => {
     setDeliveryStatusFilter('all');
     setStudentFilter('all');
     setSelectedCampusIds([]);
+    setSelectedDepartmentIds([]);
     setSelectedClassIds([]);
     setPlaceFilter('');
     setPinFilter('');
@@ -543,6 +640,12 @@ export const BookingsPage: React.FC = () => {
 
   const toggleCampusFilterId = (id: string) => {
     setSelectedCampusIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleDepartmentFilterId = (id: string) => {
+    setSelectedDepartmentIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
@@ -629,6 +732,25 @@ export const BookingsPage: React.FC = () => {
           },
         });
       });
+      selectedDepartmentIds.forEach((did) => {
+        const dept = departments.find((d) => d.id === did);
+        const label =
+          did === '__unknown__'
+            ? 'Unknown / deleted department'
+            : dept?.name || did;
+        chips.push({
+          key: `dept-${did}`,
+          label: `Department: ${label}`,
+          onRemove: () => {
+            setSelectedDepartmentIds((prev) => prev.filter((x) => x !== did));
+            if (searchParams.has('departmentId')) {
+              const next = new URLSearchParams(searchParams);
+              next.delete('departmentId');
+              setSearchParams(next, { replace: true });
+            }
+          },
+        });
+      });
       selectedClassIds.forEach((clid) => {
         const cls = classes.find((c) => c.id === clid);
         const label =
@@ -687,6 +809,8 @@ export const BookingsPage: React.FC = () => {
     studentFilter,
     selectedCampusIds,
     campuses,
+    selectedDepartmentIds,
+    departments,
     selectedClassIds,
     classes,
     placeFilter,
@@ -768,7 +892,7 @@ export const BookingsPage: React.FC = () => {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Booking ID, Name, Phone, Place, Admission No, Class, or PIN..."
+              placeholder="Search by Booking ID, Name, Phone, Place, Adm/Enr No, Department, Class, or PIN..."
               className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
             />
           </div>
@@ -864,6 +988,7 @@ export const BookingsPage: React.FC = () => {
                   setStudentFilter(val);
                   if (val === 'no') {
                     setSelectedCampusIds([]);
+                    setSelectedDepartmentIds([]);
                     setSelectedClassIds([]);
                   }
                 }}
@@ -945,6 +1070,91 @@ export const BookingsPage: React.FC = () => {
                             <span className="truncate">{c.name}</span>
                           </span>
                           {!c.active && (
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              Inactive
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div ref={departmentFilterRef} className="relative">
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                Department
+              </label>
+              <button
+                type="button"
+                disabled={studentFilter === 'no'}
+                onClick={() => setDepartmentDropdownOpen((o) => !o)}
+                className={`w-full px-3 py-2 rounded-lg border text-left text-sm flex items-center justify-between gap-2 ${
+                  studentFilter === 'no'
+                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <span className="truncate">
+                  {studentFilter === 'no'
+                    ? 'Disabled (Student = No)'
+                    : selectedDepartmentIds.length === 0
+                      ? 'All Departments'
+                      : `${selectedDepartmentIds.length} department(s) selected`}
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {departmentDropdownOpen && studentFilter !== 'no' && (
+                <div className="absolute z-40 mt-1.5 w-full min-w-[260px] rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
+                  <div className="p-2 border-b border-slate-200 bg-slate-50">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={departmentFilterQuery}
+                        onChange={(e) =>
+                          setDepartmentFilterQuery(e.target.value)
+                        }
+                        placeholder="Search departments..."
+                        className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#0D9488]"
+                      />
+                    </div>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto py-1 divide-y divide-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => toggleDepartmentFilterId('__unknown__')}
+                      className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                    >
+                      {selectedDepartmentIds.includes('__unknown__') ? (
+                        <CheckSquare className="w-4 h-4 text-[#0D9488] shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span className="italic">
+                        Unknown / deleted department
+                      </span>
+                    </button>
+                    {filteredDepartmentOptions.map((dept) => {
+                      const checked = selectedDepartmentIds.includes(dept.id);
+                      return (
+                        <button
+                          key={dept.id}
+                          type="button"
+                          onClick={() => toggleDepartmentFilterId(dept.id)}
+                          className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-800"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {checked ? (
+                              <CheckSquare className="w-4 h-4 text-[#0D9488] shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                            )}
+                            <span className="truncate">{dept.name}</span>
+                          </span>
+                          {!dept.active && (
                             <span className="text-[10px] text-slate-400 shrink-0">
                               Inactive
                             </span>
@@ -1182,6 +1392,15 @@ export const BookingsPage: React.FC = () => {
             >
               Export Selected
             </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setBulkDeleteOpen(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-[#DC2626] hover:bg-red-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Selected</span>
+            </button>
           </div>
         </div>
       )}
@@ -1240,14 +1459,16 @@ export const BookingsPage: React.FC = () => {
                   <th className="px-4 py-3">Place</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Campus</th>
+                  <th className="px-4 py-3">Department</th>
                   <th className="px-4 py-3">Class</th>
-                  <th className="px-4 py-3">Adm. No.</th>
+                  <th className="px-4 py-3">Adm. / Enr. No.</th>
                   <th className="px-4 py-3 text-right">Copies</th>
                   <th className="px-4 py-3 text-right">Total</th>
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3">Delivery</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3 text-right no-print">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1308,6 +1529,11 @@ export const BookingsPage: React.FC = () => {
                           ? b.campusName || 'Unknown'
                           : '—'}
                       </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap max-w-[160px] truncate">
+                        {b.isDarulHudaStudent === true
+                          ? b.departmentName || '—'
+                          : '—'}
+                      </td>
                       <td className="px-4 py-3 text-slate-700 whitespace-nowrap max-w-[150px] truncate">
                         {b.isDarulHudaStudent === true
                           ? b.className || '—'
@@ -1338,6 +1564,20 @@ export const BookingsPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
                         {formatDateTime(b.createdAt)}
+                      </td>
+                      <td
+                        className="px-4 py-3 text-right whitespace-nowrap no-print"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(b)}
+                          aria-label={`Delete booking ${b.bookingId}`}
+                          title="Delete booking"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-[#DC2626] hover:bg-red-50 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -1562,6 +1802,8 @@ export const BookingsPage: React.FC = () => {
                           campusId: null,
                           campusName: null,
                           admissionNumber: '',
+                          departmentId: null,
+                          departmentName: null,
                           classId: null,
                           className: null,
                         };
@@ -1591,6 +1833,13 @@ export const BookingsPage: React.FC = () => {
                         setFormState((prev) => {
                           if (!prev) return prev;
                           const nextCampusId = campus ? campus.id : null;
+                          const currentDept = prev.departmentId
+                            ? departments.find((d) => d.id === prev.departmentId)
+                            : null;
+                          const keepDept =
+                            !nextCampusId ||
+                            (currentDept &&
+                              currentDept.campusIds.includes(nextCampusId));
                           const currentClass = prev.classId
                             ? classes.find((c) => c.id === prev.classId)
                             : null;
@@ -1602,6 +1851,8 @@ export const BookingsPage: React.FC = () => {
                             ...prev,
                             campusId: nextCampusId,
                             campusName: campus ? campus.name : null,
+                            departmentId: keepDept ? prev.departmentId : null,
+                            departmentName: keepDept ? prev.departmentName : null,
                             classId: keepClass ? prev.classId : null,
                             className: keepClass ? prev.className : null,
                           };
@@ -1621,7 +1872,9 @@ export const BookingsPage: React.FC = () => {
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Admission Number
+                        {drawerCampusHasDepartments
+                          ? 'Enrollment Number'
+                          : 'Admission Number'}
                       </label>
                       <input
                         type="text"
@@ -1632,6 +1885,36 @@ export const BookingsPage: React.FC = () => {
                         }
                         placeholder="e.g. 12345"
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-num"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Department
+                      </label>
+                      <SearchableDepartmentSelect
+                        variant="admin"
+                        departments={availableDrawerDepartments}
+                        value={formState.departmentId}
+                        fallbackName={formState.departmentName}
+                        allowClear
+                        placeholder="Select department..."
+                        emptyText={
+                          formState.campusId
+                            ? 'No departments assigned to this campus'
+                            : 'No departments available'
+                        }
+                        onChange={(dept) =>
+                          setFormState((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  departmentId: dept ? dept.id : null,
+                                  departmentName: dept ? dept.name : null,
+                                }
+                              : prev
+                          )
+                        }
                       />
                     </div>
 
@@ -1943,9 +2226,22 @@ export const BookingsPage: React.FC = () => {
         title="Delete Booking"
         description={`Are you sure you want to permanently delete booking ${deleteTarget?.bookingId} (${deleteTarget?.fullName})? This cannot be undone.`}
         confirmLabel="Delete Booking"
+        variant="danger"
         loading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      {/* Confirm Bulk Delete */}
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={`Delete ${selectedIds.length} selected booking(s)?`}
+        description="This will permanently remove all selected bookings from Firestore. This action cannot be undone."
+        confirmLabel="Delete Selected"
+        variant="danger"
+        loading={bulkBusy}
+        onConfirm={handleBulkDeleteConfirm}
+        onCancel={() => setBulkDeleteOpen(false)}
       />
     </div>
   );

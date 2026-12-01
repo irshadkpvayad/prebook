@@ -104,6 +104,14 @@
           "type": ["string", "null"],
           "maxLength": 200
         },
+        "departmentId": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "departmentName": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -169,6 +177,40 @@
     "StudentClass": {
       "title": "StudentClass",
       "description": "Darul Huda student class assigned to one or more campuses and selectable during pre-booking.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "nameMl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "campusIds": {
+          "type": "array"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "nameMl", "campusIds", "active", "order", "createdAt", "updatedAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Darul Huda student department assigned to one or more campuses and selectable during pre-booking.",
       "type": "object",
       "properties": {
         "name": {
@@ -301,6 +343,10 @@
     "/classes/{classId}": {
       "schema": { "$ref": "#/entities/StudentClass" },
       "description": "Darul Huda student classes assigned to campuses and publicly readable when active."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Darul Huda student departments assigned to campuses and publicly readable when active."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SettingDocument" },

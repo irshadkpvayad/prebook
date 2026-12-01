@@ -19,6 +19,8 @@ export interface ReceiptData {
   isDarulHudaStudent?: boolean | null;
   campusName?: string | null;
   admissionNumber?: string | null;
+  departmentName?: string | null;
+  hasDepartments?: boolean;
   className?: string | null;
   createdAtText: string;
   brandName?: string;
@@ -77,7 +79,17 @@ export function downloadBookingReceiptPng(data: ReceiptData): void {
             ? [['Campus', data.campusName] as [string, string]]
             : []),
           ...(data.isDarulHudaStudent && data.admissionNumber
-            ? [['Admission No.', data.admissionNumber] as [string, string]]
+            ? [
+                [
+                  data.hasDepartments || data.departmentName
+                    ? 'Enrollment No.'
+                    : 'Admission No.',
+                  data.admissionNumber,
+                ] as [string, string],
+              ]
+            : []),
+          ...(data.isDarulHudaStudent && data.departmentName
+            ? [['Department', data.departmentName] as [string, string]]
             : []),
           ...(data.isDarulHudaStudent && data.className
             ? [['Class', data.className] as [string, string]]
