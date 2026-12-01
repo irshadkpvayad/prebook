@@ -11,6 +11,7 @@ import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminsPage } from './pages/admin/AdminsPage';
 import { BookingsPage } from './pages/admin/BookingsPage';
 import { CampusesPage } from './pages/admin/CampusesPage';
+import { ClassesPage } from './pages/admin/ClassesPage';
 import { DashboardPage } from './pages/admin/DashboardPage';
 import { PaymentSettingsPage } from './pages/admin/PaymentSettingsPage';
 import { PricingSettingsPage } from './pages/admin/PricingSettingsPage';
@@ -47,6 +48,7 @@ export default function App() {
                 <Route index element={<DashboardPage />} />
                 <Route path="bookings" element={<BookingsPage />} />
                 <Route path="campuses" element={<CampusesPage />} />
+                <Route path="classes" element={<ClassesPage />} />
                 <Route path="pricing" element={<PricingSettingsPage />} />
                 <Route path="content" element={<StepContentPage />} />
                 <Route path="payment" element={<PaymentSettingsPage />} />

@@ -18,6 +18,8 @@ export interface ReceiptData {
   totalAmount: number;
   isDarulHudaStudent?: boolean | null;
   campusName?: string | null;
+  admissionNumber?: string | null;
+  className?: string | null;
   createdAtText: string;
   brandName?: string;
   contactAddress?: string;
@@ -57,9 +59,61 @@ export function buildWhatsAppUrl(
 }
 
 export function downloadBookingReceiptPng(data: ReceiptData): void {
-  const canvas = document.createElement('canvas');
   const width = 920;
-  const height = 1260;
+
+  const rows: Array<[string, string]> = [
+    ['Full Name', data.fullName],
+    ['Place', data.place],
+    ['Phone', data.phone2 ? `${data.phone} / ${data.phone2}` : data.phone],
+    ['Post Office & PIN', `${data.postOffice} - ${data.pinCode}`],
+    ['Address', data.address],
+    ...(typeof data.isDarulHudaStudent === 'boolean'
+      ? [
+          [
+            'Darul Huda Student',
+            data.isDarulHudaStudent ? 'Yes' : 'No',
+          ] as [string, string],
+          ...(data.isDarulHudaStudent && data.campusName
+            ? [['Campus', data.campusName] as [string, string]]
+            : []),
+          ...(data.isDarulHudaStudent && data.admissionNumber
+            ? [['Admission No.', data.admissionNumber] as [string, string]]
+            : []),
+          ...(data.isDarulHudaStudent && data.className
+            ? [['Class', data.className] as [string, string]]
+            : []),
+        ]
+      : []),
+    [
+      'Payment Method',
+      data.paymentMethod === 'online'
+        ? 'Online Payment (UPI / GPay / PhonePe)'
+        : 'Offline Payment (Al-HUDA Stall / Office)',
+    ],
+    [
+      'Delivery Method',
+      data.deliveryMethod === 'postal'
+        ? 'Postal Delivery'
+        : 'Direct Pickup (Al-HUDA Stall / Union Office)',
+    ],
+  ];
+
+  // Measure wrapped row heights so canvas never overflows or clips
+  const measureCanvas = document.createElement('canvas');
+  const measureCtx = measureCanvas.getContext('2d');
+  let estimatedRowsHeight = 0;
+  if (measureCtx) {
+    measureCtx.font = '600 16px Inter, sans-serif';
+    for (const [, value] of rows) {
+      const lines = wrapText(measureCtx, value, width - 360);
+      estimatedRowsHeight += Math.max(42, lines.length * 24 + 18);
+    }
+  } else {
+    estimatedRowsHeight = rows.length * 52;
+  }
+
+  const height = Math.max(1260, 352 + estimatedRowsHeight + 340);
+  const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
@@ -135,37 +189,6 @@ export function downloadBookingReceiptPng(data: ReceiptData): void {
 
   // Customer details section
   let y = 352;
-  const rows: Array<[string, string]> = [
-    ['Full Name', data.fullName],
-    ['Place', data.place],
-    ['Phone', data.phone2 ? `${data.phone} / ${data.phone2}` : data.phone],
-    ['Post Office & PIN', `${data.postOffice} - ${data.pinCode}`],
-    ['Address', data.address],
-    ...(typeof data.isDarulHudaStudent === 'boolean'
-      ? [
-          [
-            'Darul Huda Student',
-            data.isDarulHudaStudent
-              ? data.campusName
-                ? `Yes (Campus: ${data.campusName})`
-                : 'Yes'
-              : 'No',
-          ] as [string, string],
-        ]
-      : []),
-    [
-      'Payment Method',
-      data.paymentMethod === 'online'
-        ? 'Online Payment (UPI / GPay / PhonePe)'
-        : 'Offline Payment (Al-HUDA Stall / Office)',
-    ],
-    [
-      'Delivery Method',
-      data.deliveryMethod === 'postal'
-        ? 'Postal Delivery'
-        : 'Direct Pickup (Al-HUDA Stall / Union Office)',
-    ],
-  ];
 
   for (const [label, value] of rows) {
     ctx.fillStyle = '#5B5780';

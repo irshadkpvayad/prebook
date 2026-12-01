@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { SearchableCampusSelect } from '../../components/SearchableCampusSelect';
+import { SearchableClassSelect } from '../../components/SearchableClassSelect';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { useBookings } from '../../hooks/useBookings';
@@ -29,6 +30,7 @@ import {
   updateBooking,
 } from '../../services/bookingService';
 import { subscribeAllCampuses } from '../../services/campusService';
+import { subscribeAllClasses } from '../../services/classService';
 import type {
   Booking,
   Campus,
@@ -36,6 +38,7 @@ import type {
   DeliveryStatus,
   PaymentMethod,
   PaymentStatus,
+  StudentClass,
 } from '../../types';
 import { exportBookingsToCsv } from '../../utils/csvExport';
 import {
@@ -67,6 +70,9 @@ interface EditableBookingState {
   isDarulHudaStudent: boolean | null;
   campusId: string | null;
   campusName: string | null;
+  admissionNumber: string;
+  classId: string | null;
+  className: string | null;
 }
 
 export const BookingsPage: React.FC = () => {
@@ -76,6 +82,7 @@ export const BookingsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [campuses, setCampuses] = useState<Campus[]>([]);
+  const [classes, setClasses] = useState<StudentClass[]>([]);
 
   // Search & Filters
   const [search, setSearch] = useState('');
@@ -90,6 +97,10 @@ export const BookingsPage: React.FC = () => {
   const [campusDropdownOpen, setCampusDropdownOpen] = useState(false);
   const [campusFilterQuery, setCampusFilterQuery] = useState('');
   const campusFilterRef = useRef<HTMLDivElement>(null);
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
+  const [classDropdownOpen, setClassDropdownOpen] = useState(false);
+  const [classFilterQuery, setClassFilterQuery] = useState('');
+  const classFilterRef = useRef<HTMLDivElement>(null);
   const [placeFilter, setPlaceFilter] = useState('');
   const [pinFilter, setPinFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -114,14 +125,19 @@ export const BookingsPage: React.FC = () => {
   const [showLabelsModal, setShowLabelsModal] = useState(false);
 
   useEffect(() => {
-    const unsub = subscribeAllCampuses(setCampuses);
-    return () => unsub();
+    const unsubCampuses = subscribeAllCampuses(setCampuses);
+    const unsubClasses = subscribeAllClasses(setClasses);
+    return () => {
+      unsubCampuses();
+      unsubClasses();
+    };
   }, []);
 
-  // Sync initial / incoming URL query params (from Dashboard / Campuses links)
+  // Sync initial / incoming URL query params (from Dashboard / Campuses / Classes links)
   useEffect(() => {
     const pStudent = searchParams.get('student');
     const pCampus = searchParams.get('campusId');
+    const pClass = searchParams.get('classId');
     let hasParam = false;
     if (pStudent === 'yes' || pStudent === 'no' || pStudent === 'unknown') {
       setStudentFilter(pStudent);
@@ -129,6 +145,10 @@ export const BookingsPage: React.FC = () => {
     }
     if (pCampus) {
       setSelectedCampusIds(pCampus.split(',').filter(Boolean));
+      hasParam = true;
+    }
+    if (pClass) {
+      setSelectedClassIds(pClass.split(',').filter(Boolean));
       hasParam = true;
     }
     if (hasParam) {
@@ -144,6 +164,12 @@ export const BookingsPage: React.FC = () => {
       ) {
         setCampusDropdownOpen(false);
       }
+      if (
+        classFilterRef.current &&
+        !classFilterRef.current.contains(e.target as Node)
+      ) {
+        setClassDropdownOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
@@ -152,6 +178,11 @@ export const BookingsPage: React.FC = () => {
   const campusIdSet = useMemo(
     () => new Set(campuses.map((c) => c.id)),
     [campuses]
+  );
+
+  const classIdSet = useMemo(
+    () => new Set(classes.map((c) => c.id)),
+    [classes]
   );
 
   const filteredCampusOptions = useMemo(() => {
@@ -164,6 +195,21 @@ export const BookingsPage: React.FC = () => {
     );
   }, [campuses, campusFilterQuery]);
 
+  const filteredClassOptions = useMemo(() => {
+    const q = classFilterQuery.trim().toLowerCase();
+    if (!q) return classes;
+    return classes.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.nameMl && c.nameMl.toLowerCase().includes(q))
+    );
+  }, [classes, classFilterQuery]);
+
+  const availableDrawerClasses = useMemo(() => {
+    if (!formState?.campusId) return classes;
+    return classes.filter((c) => c.campusIds.includes(formState.campusId!));
+  }, [classes, formState?.campusId]);
+
   const filteredBookings = useMemo(() => {
     const q = search.trim().toLowerCase();
     const pFilter = placeFilter.trim().toLowerCase();
@@ -171,7 +217,7 @@ export const BookingsPage: React.FC = () => {
 
     return bookings.filter((b) => {
       if (q) {
-        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''}`.toLowerCase();
+        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''} ${b.admissionNumber || ''} ${b.className || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (
@@ -221,6 +267,17 @@ export const BookingsPage: React.FC = () => {
           return false;
         }
       }
+      if (studentFilter !== 'no' && selectedClassIds.length > 0) {
+        const matchesUnknown =
+          selectedClassIds.includes('__unknown__') &&
+          b.isDarulHudaStudent === true &&
+          (!b.classId || !classIdSet.has(b.classId));
+        const matchesSpecific =
+          Boolean(b.classId) && selectedClassIds.includes(b.classId!);
+        if (!matchesUnknown && !matchesSpecific) {
+          return false;
+        }
+      }
       if (pFilter && !b.place.toLowerCase().includes(pFilter)) {
         return false;
       }
@@ -246,6 +303,8 @@ export const BookingsPage: React.FC = () => {
     studentFilter,
     selectedCampusIds,
     campusIdSet,
+    selectedClassIds,
+    classIdSet,
     placeFilter,
     pinFilter,
     dateFrom,
@@ -305,6 +364,9 @@ export const BookingsPage: React.FC = () => {
           : null,
       campusId: b.campusId || null,
       campusName: b.campusName || null,
+      admissionNumber: b.admissionNumber || '',
+      classId: b.classId || null,
+      className: b.className || null,
     });
     setDrawerMode('edit');
   };
@@ -333,6 +395,9 @@ export const BookingsPage: React.FC = () => {
       isDarulHudaStudent: null,
       campusId: null,
       campusName: null,
+      admissionNumber: '',
+      classId: null,
+      className: null,
     });
     setDrawerMode('create');
   };
@@ -379,13 +444,32 @@ export const BookingsPage: React.FC = () => {
     }
     setSaving(true);
     try {
+      const payload: EditableBookingState = {
+        ...formState,
+        campusId:
+          formState.isDarulHudaStudent === true ? formState.campusId : null,
+        campusName:
+          formState.isDarulHudaStudent === true ? formState.campusName : null,
+        admissionNumber:
+          formState.isDarulHudaStudent === true
+            ? formState.admissionNumber.trim()
+            : '',
+        classId:
+          formState.isDarulHudaStudent === true ? formState.classId : null,
+        className:
+          formState.isDarulHudaStudent === true ? formState.className : null,
+      };
       if (drawerMode === 'edit' && activeDocId) {
-        await updateBooking(activeDocId, formState);
+        await updateBooking(activeDocId, {
+          ...payload,
+          admissionNumber: payload.admissionNumber || null,
+        });
         showToast('Booking updated successfully.', 'success');
       } else if (drawerMode === 'create') {
         const created = await createBooking(
           {
-            ...formState,
+            ...payload,
+            admissionNumber: payload.admissionNumber || null,
             bookingId: formState.bookingId.trim() || undefined,
           },
           false
@@ -447,6 +531,7 @@ export const BookingsPage: React.FC = () => {
     setDeliveryStatusFilter('all');
     setStudentFilter('all');
     setSelectedCampusIds([]);
+    setSelectedClassIds([]);
     setPlaceFilter('');
     setPinFilter('');
     setDateFrom('');
@@ -458,6 +543,12 @@ export const BookingsPage: React.FC = () => {
 
   const toggleCampusFilterId = (id: string) => {
     setSelectedCampusIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleClassFilterId = (id: string) => {
+    setSelectedClassIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
@@ -538,6 +629,25 @@ export const BookingsPage: React.FC = () => {
           },
         });
       });
+      selectedClassIds.forEach((clid) => {
+        const cls = classes.find((c) => c.id === clid);
+        const label =
+          clid === '__unknown__'
+            ? 'Unknown / deleted class'
+            : cls?.name || clid;
+        chips.push({
+          key: `class-${clid}`,
+          label: `Class: ${label}`,
+          onRemove: () => {
+            setSelectedClassIds((prev) => prev.filter((x) => x !== clid));
+            if (searchParams.has('classId')) {
+              const next = new URLSearchParams(searchParams);
+              next.delete('classId');
+              setSearchParams(next, { replace: true });
+            }
+          },
+        });
+      });
     }
     if (placeFilter.trim()) {
       chips.push({
@@ -577,6 +687,8 @@ export const BookingsPage: React.FC = () => {
     studentFilter,
     selectedCampusIds,
     campuses,
+    selectedClassIds,
+    classes,
     placeFilter,
     pinFilter,
     dateFrom,
@@ -656,7 +768,7 @@ export const BookingsPage: React.FC = () => {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Booking ID, Name, Phone, Place, or PIN..."
+              placeholder="Search by Booking ID, Name, Phone, Place, Admission No, Class, or PIN..."
               className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
             />
           </div>
@@ -752,6 +864,7 @@ export const BookingsPage: React.FC = () => {
                   setStudentFilter(val);
                   if (val === 'no') {
                     setSelectedCampusIds([]);
+                    setSelectedClassIds([]);
                   }
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
@@ -832,6 +945,87 @@ export const BookingsPage: React.FC = () => {
                             <span className="truncate">{c.name}</span>
                           </span>
                           {!c.active && (
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              Inactive
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div ref={classFilterRef} className="relative">
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                Class
+              </label>
+              <button
+                type="button"
+                disabled={studentFilter === 'no'}
+                onClick={() => setClassDropdownOpen((o) => !o)}
+                className={`w-full px-3 py-2 rounded-lg border text-left text-sm flex items-center justify-between gap-2 ${
+                  studentFilter === 'no'
+                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <span className="truncate">
+                  {studentFilter === 'no'
+                    ? 'Disabled (Student = No)'
+                    : selectedClassIds.length === 0
+                      ? 'All Classes'
+                      : `${selectedClassIds.length} class(es) selected`}
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {classDropdownOpen && studentFilter !== 'no' && (
+                <div className="absolute z-40 mt-1.5 w-full min-w-[260px] rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
+                  <div className="p-2 border-b border-slate-200 bg-slate-50">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={classFilterQuery}
+                        onChange={(e) => setClassFilterQuery(e.target.value)}
+                        placeholder="Search classes..."
+                        className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#0D9488]"
+                      />
+                    </div>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto py-1 divide-y divide-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => toggleClassFilterId('__unknown__')}
+                      className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-slate-50 text-slate-700"
+                    >
+                      {selectedClassIds.includes('__unknown__') ? (
+                        <CheckSquare className="w-4 h-4 text-[#0D9488] shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span className="italic">Unknown / deleted class</span>
+                    </button>
+                    {filteredClassOptions.map((cls) => {
+                      const checked = selectedClassIds.includes(cls.id);
+                      return (
+                        <button
+                          key={cls.id}
+                          type="button"
+                          onClick={() => toggleClassFilterId(cls.id)}
+                          className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-800"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {checked ? (
+                              <CheckSquare className="w-4 h-4 text-[#0D9488] shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                            )}
+                            <span className="truncate">{cls.name}</span>
+                          </span>
+                          {!cls.active && (
                             <span className="text-[10px] text-slate-400 shrink-0">
                               Inactive
                             </span>
@@ -1046,6 +1240,8 @@ export const BookingsPage: React.FC = () => {
                   <th className="px-4 py-3">Place</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Campus</th>
+                  <th className="px-4 py-3">Class</th>
+                  <th className="px-4 py-3">Adm. No.</th>
                   <th className="px-4 py-3 text-right">Copies</th>
                   <th className="px-4 py-3 text-right">Total</th>
                   <th className="px-4 py-3">Payment</th>
@@ -1110,6 +1306,16 @@ export const BookingsPage: React.FC = () => {
                       <td className="px-4 py-3 text-slate-700 whitespace-nowrap max-w-[180px] truncate">
                         {b.isDarulHudaStudent === true
                           ? b.campusName || 'Unknown'
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap max-w-[150px] truncate">
+                        {b.isDarulHudaStudent === true
+                          ? b.className || '—'
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-3 font-mono-num text-xs text-slate-700 whitespace-nowrap">
+                        {b.isDarulHudaStudent === true
+                          ? b.admissionNumber || '—'
                           : '—'}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-medium">
@@ -1330,7 +1536,7 @@ export const BookingsPage: React.FC = () => {
                   />
                 </div>
 
-                {/* Darul Huda Student & Campus */}
+                {/* Darul Huda Student, Campus, Admission Number & Class */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Darul Huda Student
@@ -1355,6 +1561,9 @@ export const BookingsPage: React.FC = () => {
                           isDarulHudaStudent: val === 'no' ? false : null,
                           campusId: null,
                           campusName: null,
+                          admissionNumber: '',
+                          classId: null,
+                          className: null,
                         };
                       });
                     }}
@@ -1379,15 +1588,24 @@ export const BookingsPage: React.FC = () => {
                       allowClear
                       placeholder="Select campus..."
                       onChange={(campus) =>
-                        setFormState((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                campusId: campus ? campus.id : null,
-                                campusName: campus ? campus.name : null,
-                              }
-                            : prev
-                        )
+                        setFormState((prev) => {
+                          if (!prev) return prev;
+                          const nextCampusId = campus ? campus.id : null;
+                          const currentClass = prev.classId
+                            ? classes.find((c) => c.id === prev.classId)
+                            : null;
+                          const keepClass =
+                            !nextCampusId ||
+                            (currentClass &&
+                              currentClass.campusIds.includes(nextCampusId));
+                          return {
+                            ...prev,
+                            campusId: nextCampusId,
+                            campusName: campus ? campus.name : null,
+                            classId: keepClass ? prev.classId : null,
+                            className: keepClass ? prev.className : null,
+                          };
+                        })
                       }
                     />
                   ) : (
@@ -1398,6 +1616,56 @@ export const BookingsPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {formState.isDarulHudaStudent === true && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Admission Number
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={formState.admissionNumber}
+                        onChange={(e) =>
+                          updateFormField('admissionNumber', e.target.value)
+                        }
+                        placeholder="e.g. 12345"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-num"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Class
+                      </label>
+                      <SearchableClassSelect
+                        variant="admin"
+                        classes={availableDrawerClasses}
+                        value={formState.classId}
+                        fallbackName={formState.className}
+                        allowClear
+                        placeholder="Select class..."
+                        emptyText={
+                          formState.campusId
+                            ? 'No classes assigned to this campus'
+                            : 'No classes available'
+                        }
+                        onChange={(cls) =>
+                          setFormState((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  classId: cls ? cls.id : null,
+                                  className: cls ? cls.name : null,
+                                }
+                              : prev
+                          )
+                        }
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">

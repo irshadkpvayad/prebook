@@ -320,7 +320,7 @@ export const PricingSettingsPage: React.FC = () => {
             <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
               <div>
                 <div className="font-semibold text-slate-800">
-                  Ask &ldquo;Are you a Darul Huda student?&rdquo; question
+                  Ask &ldquo;Are you currently studying in Darul Huda Islamic University?&rdquo; question
                 </div>
                 <div className="text-xs text-[#64748B] mt-0.5">
                   Displays the Yes/No student question after Pin Code in Step 2
@@ -354,21 +354,79 @@ export const PricingSettingsPage: React.FC = () => {
                   If campus list is empty, turning this off allows continuing without a campus
                 </div>
               </div>
-              <input
-                type="checkbox"
-                disabled={!form.askDarulHudaStudent}
-                checked={form.requireCampusSelection}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    requireCampusSelection: e.target.checked,
-                  }))
-                }
-                className="w-4 h-4 mt-0.5 accent-[#0D9488] rounded shrink-0"
-              />
-            </label>
+                <input
+                  type="checkbox"
+                  disabled={!form.askDarulHudaStudent}
+                  checked={form.requireCampusSelection}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      requireCampusSelection: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 mt-0.5 accent-[#0D9488] rounded shrink-0"
+                />
+              </label>
+
+              <label
+                className={`flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                  form.askDarulHudaStudent
+                    ? 'cursor-pointer'
+                    : 'opacity-50 cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold text-slate-800">
+                    Admission Number required when answer is Yes
+                  </div>
+                  <div className="text-xs text-[#64748B] mt-0.5">
+                    Requires Darul Huda students to enter their admission number
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!form.askDarulHudaStudent}
+                  checked={form.requireAdmissionNumber}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      requireAdmissionNumber: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 mt-0.5 accent-[#0D9488] rounded shrink-0"
+                />
+              </label>
+
+              <label
+                className={`flex items-start justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                  form.askDarulHudaStudent
+                    ? 'cursor-pointer'
+                    : 'opacity-50 cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold text-slate-800">
+                    Class selection required when answer is Yes
+                  </div>
+                  <div className="text-xs text-[#64748B] mt-0.5">
+                    If a campus has no assigned classes, turning this off allows continuing without a class
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!form.askDarulHudaStudent}
+                  checked={form.requireClassSelection}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      requireClassSelection: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 mt-0.5 accent-[#0D9488] rounded shrink-0"
+                />
+              </label>
+            </div>
           </div>
-        </div>
 
         {/* Form Fields Editor */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-4">

@@ -21,6 +21,8 @@ export const DEFAULT_PRICING: PricingSettings = {
     'Al-HUDA Pre-booking is currently closed. Please contact the Darul Huda Students Union office for enquiries.',
   askDarulHudaStudent: true,
   requireCampusSelection: true,
+  requireAdmissionNumber: true,
+  requireClassSelection: true,
   formFields: {
     fullName: {
       enabled: true,
@@ -124,7 +126,8 @@ export const DEFAULT_CONTENT: ContentSettings = {
     'Important: After making the payment, please take a screenshot and send it to our official WhatsApp number for verification.',
   importantNoticeMl:
     'പ്രധാന അറിയിപ്പ്: പേയ്‌മെന്റ് നടത്തിയ ശേഷം സ്ക്രീൻഷോട്ട് എടുത്ത് വെരിഫിക്കേഷനായി ഞങ്ങളുടെ ഔദ്യോഗിക വാട്സ്ആപ്പ് നമ്പറിലേക്ക് അയക്കുക.',
-  studentQuestionEn: 'Are you a student of Darul Huda Islamic University?',
+  studentQuestionEn:
+    'Are you currently studying in Darul Huda Islamic University?',
   studentQuestionMl:
     'നിങ്ങൾ ദാറുൽ ഹുദാ ഇസ്ലാമിക് യൂണിവേഴ്സിറ്റിയിലെ വിദ്യാർത്ഥിയാണോ?',
   studentYesLabel: 'Yes',
@@ -134,6 +137,12 @@ export const DEFAULT_CONTENT: ContentSettings = {
   campusSelectLabel: 'Select your Campus',
   campusSelectLabelMl: 'നിങ്ങളുടെ ക്യാമ്പസ് തിരഞ്ഞെടുക്കുക',
   campusSelectPlaceholder: 'Search and choose your campus...',
+  admissionNumberLabel: 'Admission Number',
+  admissionNumberLabelMl: 'അഡ്മിഷൻ നമ്പർ',
+  admissionNumberPlaceholder: 'Enter your admission number',
+  classSelectLabel: 'Select your Class',
+  classSelectLabelMl: 'നിങ്ങളുടെ ക്ലാസ് തിരഞ്ഞെടുക്കുക',
+  classSelectPlaceholder: 'Search and choose your class...',
   buttonLabels: {
     back: 'Back',
     continue: 'Continue',

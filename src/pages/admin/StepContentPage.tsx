@@ -617,6 +617,100 @@ export const StepContentPage: React.FC = () => {
                 className="w-full px-3.5 py-2 rounded-lg border border-slate-300"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Admission Number Label (English)
+              </label>
+              <input
+                type="text"
+                value={form.admissionNumberLabel}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    admissionNumberLabel: e.target.value,
+                  }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Admission Number Label (Malayalam)
+              </label>
+              <input
+                type="text"
+                value={form.admissionNumberLabelMl}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    admissionNumberLabelMl: e.target.value,
+                  }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 font-malayalam"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Admission Number Placeholder
+              </label>
+              <input
+                type="text"
+                value={form.admissionNumberPlaceholder}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    admissionNumberPlaceholder: e.target.value,
+                  }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Class Dropdown Label (English)
+              </label>
+              <input
+                type="text"
+                value={form.classSelectLabel}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, classSelectLabel: e.target.value }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Class Dropdown Label (Malayalam)
+              </label>
+              <input
+                type="text"
+                value={form.classSelectLabelMl}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, classSelectLabelMl: e.target.value }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 font-malayalam"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Class Dropdown Placeholder
+              </label>
+              <input
+                type="text"
+                value={form.classSelectPlaceholder}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    classSelectPlaceholder: e.target.value,
+                  }))
+                }
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
           </div>
         </div>
 

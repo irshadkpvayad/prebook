@@ -147,6 +147,14 @@ function buildStrictSettingPayload(
         d.requireCampusSelection === undefined
           ? true
           : Boolean(d.requireCampusSelection),
+      requireAdmissionNumber:
+        d.requireAdmissionNumber === undefined
+          ? true
+          : Boolean(d.requireAdmissionNumber),
+      requireClassSelection:
+        d.requireClassSelection === undefined
+          ? true
+          : Boolean(d.requireClassSelection),
       formFields: d.formFields,
       updatedAt: serverTimestamp(),
     };
@@ -199,6 +207,24 @@ function buildStrictSettingPayload(
       ).slice(0, 200),
       campusSelectPlaceholder: String(
         d.campusSelectPlaceholder ?? DEFAULT_CONTENT.campusSelectPlaceholder
+      ).slice(0, 200),
+      admissionNumberLabel: String(
+        d.admissionNumberLabel ?? DEFAULT_CONTENT.admissionNumberLabel
+      ).slice(0, 200),
+      admissionNumberLabelMl: String(
+        d.admissionNumberLabelMl ?? DEFAULT_CONTENT.admissionNumberLabelMl
+      ).slice(0, 200),
+      admissionNumberPlaceholder: String(
+        d.admissionNumberPlaceholder ?? DEFAULT_CONTENT.admissionNumberPlaceholder
+      ).slice(0, 200),
+      classSelectLabel: String(
+        d.classSelectLabel ?? DEFAULT_CONTENT.classSelectLabel
+      ).slice(0, 200),
+      classSelectLabelMl: String(
+        d.classSelectLabelMl ?? DEFAULT_CONTENT.classSelectLabelMl
+      ).slice(0, 200),
+      classSelectPlaceholder: String(
+        d.classSelectPlaceholder ?? DEFAULT_CONTENT.classSelectPlaceholder
       ).slice(0, 200),
       buttonLabels: d.buttonLabels,
       updatedAt: serverTimestamp(),
@@ -275,17 +301,30 @@ export async function seedDefaultsIfMissing(): Promise<void> {
           (entry.key === 'site' &&
             (raw.themeColors === undefined ||
               raw.brandName === 'Noorul Ulama'));
+        const needsQuestionUpgrade =
+          entry.key === 'content' &&
+          raw.studentQuestionEn ===
+            'Are you a student of Darul Huda Islamic University?';
         const needsPatch =
           (entry.key === 'pricing' &&
             (raw.askDarulHudaStudent === undefined ||
-              raw.requireCampusSelection === undefined)) ||
-          (entry.key === 'content' && raw.studentQuestionEn === undefined);
+              raw.requireCampusSelection === undefined ||
+              raw.requireAdmissionNumber === undefined ||
+              raw.requireClassSelection === undefined)) ||
+          (entry.key === 'content' &&
+            (raw.studentQuestionEn === undefined ||
+              raw.admissionNumberLabel === undefined ||
+              raw.classSelectLabel === undefined ||
+              needsQuestionUpgrade));
         if (needsFullReset) {
           await setDoc(ref, buildStrictSettingPayload(entry.key, entry.data));
         } else if (needsPatch) {
           const merged = {
             ...(entry.data as unknown as Record<string, unknown>),
             ...raw,
+            ...(needsQuestionUpgrade
+              ? { studentQuestionEn: DEFAULT_CONTENT.studentQuestionEn }
+              : {}),
           } as unknown as PricingSettings | ContentSettings | PaymentSettings | SiteSettings;
           await setDoc(ref, buildStrictSettingPayload(entry.key, merged));
         }

@@ -71,6 +71,18 @@ function buildBookingPayload(
       input.isDarulHudaStudent && input.campusName
         ? input.campusName.trim().slice(0, 200)
         : null,
+    admissionNumber:
+      input.isDarulHudaStudent && input.admissionNumber
+        ? input.admissionNumber.trim().slice(0, 50)
+        : null,
+    classId:
+      input.isDarulHudaStudent && input.classId
+        ? input.classId.trim().slice(0, 128)
+        : null,
+    className:
+      input.isDarulHudaStudent && input.className
+        ? input.className.trim().slice(0, 200)
+        : null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -187,6 +199,18 @@ export async function updateBooking(
     if (updates.campusName !== undefined)
       cleanUpdates.campusName = updates.campusName
         ? updates.campusName.trim().slice(0, 200)
+        : null;
+    if (updates.admissionNumber !== undefined)
+      cleanUpdates.admissionNumber = updates.admissionNumber
+        ? updates.admissionNumber.trim().slice(0, 50)
+        : null;
+    if (updates.classId !== undefined)
+      cleanUpdates.classId = updates.classId
+        ? updates.classId.trim().slice(0, 128)
+        : null;
+    if (updates.className !== undefined)
+      cleanUpdates.className = updates.className
+        ? updates.className.trim().slice(0, 200)
         : null;
 
     await updateDoc(docRef, cleanUpdates);

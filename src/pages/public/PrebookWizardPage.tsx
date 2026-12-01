@@ -27,6 +27,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { SearchableCampusSelect } from '../../components/SearchableCampusSelect';
+import { SearchableClassSelect } from '../../components/SearchableClassSelect';
 import { UpiQrCode } from '../../components/public/UpiQrCode';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
@@ -35,11 +36,13 @@ import {
   getNextBookingPreviewId,
 } from '../../services/bookingService';
 import { subscribeActiveCampuses } from '../../services/campusService';
+import { subscribeActiveClasses } from '../../services/classService';
 import type {
   Campus,
   DeliveryMethod,
   PaymentMethod,
   PricingSettings,
+  StudentClass,
 } from '../../types';
 import {
   buildWhatsAppUrl,
@@ -127,12 +130,18 @@ export const PrebookWizardPage: React.FC = () => {
   );
   const [activeCampuses, setActiveCampuses] = useState<Campus[]>([]);
   const [campusesLoading, setCampusesLoading] = useState(true);
+  const [activeClasses, setActiveClasses] = useState<StudentClass[]>([]);
+  const [classesLoading, setClassesLoading] = useState(true);
   const [isDarulHudaStudent, setIsDarulHudaStudent] = useState<boolean | null>(
     null
   );
   const [selectedCampusId, setSelectedCampusId] = useState<string | null>(null);
+  const [admissionNumber, setAdmissionNumber] = useState<string>('');
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [studentTouched, setStudentTouched] = useState(false);
   const [campusTouched, setCampusTouched] = useState(false);
+  const [admissionTouched, setAdmissionTouched] = useState(false);
+  const [classTouched, setClassTouched] = useState(false);
   const [previewBookingId, setPreviewBookingId] =
     useState<string>('ALH-2026-0001');
   const [confirmedBooking, setConfirmedBooking] = useState<{
@@ -148,6 +157,9 @@ export const PrebookWizardPage: React.FC = () => {
     isDarulHudaStudent: boolean | null;
     campusId: string | null;
     campusName: string | null;
+    admissionNumber: string | null;
+    classId: string | null;
+    className: string | null;
     createdAtText: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -199,11 +211,18 @@ export const PrebookWizardPage: React.FC = () => {
   }, [pricing, paymentMethod, deliveryMethod]);
 
   useEffect(() => {
-    const unsub = subscribeActiveCampuses((list) => {
+    const unsubCampuses = subscribeActiveCampuses((list) => {
       setActiveCampuses(list);
       setCampusesLoading(false);
     });
-    return () => unsub();
+    const unsubClasses = subscribeActiveClasses((list) => {
+      setActiveClasses(list);
+      setClassesLoading(false);
+    });
+    return () => {
+      unsubCampuses();
+      unsubClasses();
+    };
   }, []);
 
   useEffect(() => {
@@ -219,6 +238,39 @@ export const PrebookWizardPage: React.FC = () => {
   const selectedCampus = useMemo(
     () => activeCampuses.find((c) => c.id === selectedCampusId) || null,
     [activeCampuses, selectedCampusId]
+  );
+
+  const availableClassesForCampus = useMemo(() => {
+    if (selectedCampusId) {
+      return activeClasses.filter((cls) =>
+        cls.campusIds.includes(selectedCampusId)
+      );
+    }
+    if (activeCampuses.length === 0 && !pricing.requireCampusSelection) {
+      return activeClasses;
+    }
+    return [];
+  }, [
+    activeClasses,
+    selectedCampusId,
+    activeCampuses.length,
+    pricing.requireCampusSelection,
+  ]);
+
+  useEffect(() => {
+    if (
+      selectedClassId &&
+      !classesLoading &&
+      !availableClassesForCampus.some((cls) => cls.id === selectedClassId)
+    ) {
+      setSelectedClassId(null);
+      setClassTouched(false);
+    }
+  }, [availableClassesForCampus, classesLoading, selectedClassId]);
+
+  const selectedClass = useMemo(
+    () => availableClassesForCampus.find((c) => c.id === selectedClassId) || null,
+    [availableClassesForCampus, selectedClassId]
   );
 
   useEffect(() => {
@@ -266,20 +318,73 @@ export const PrebookWizardPage: React.FC = () => {
     selectedCampusId,
   ]);
 
+  const admissionNumberError = useMemo(() => {
+    if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
+    const trimmed = admissionNumber.trim();
+    if (trimmed.length > 50) {
+      return 'Admission number must be 50 characters or fewer.';
+    }
+    if (pricing.requireAdmissionNumber && !trimmed) {
+      return 'Please enter your admission number to continue.';
+    }
+    return null;
+  }, [
+    pricing.askDarulHudaStudent,
+    pricing.requireAdmissionNumber,
+    isDarulHudaStudent,
+    admissionNumber,
+  ]);
+
+  const classSelectionError = useMemo(() => {
+    if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
+    if (activeCampuses.length > 0 && !selectedCampusId) {
+      return null; // Wait for campus selection first
+    }
+    if (availableClassesForCampus.length === 0) {
+      return pricing.requireClassSelection
+        ? 'No classes are assigned to this campus yet. Please contact the union office.'
+        : null;
+    }
+    if (!selectedClassId) {
+      return 'Please select your class to continue.';
+    }
+    return null;
+  }, [
+    pricing.askDarulHudaStudent,
+    pricing.requireClassSelection,
+    isDarulHudaStudent,
+    activeCampuses.length,
+    selectedCampusId,
+    availableClassesForCampus.length,
+    selectedClassId,
+  ]);
+
   const canContinueStep2 =
-    isValid && !studentQuestionError && !campusSelectionError;
+    isValid &&
+    !studentQuestionError &&
+    !campusSelectionError &&
+    !admissionNumberError &&
+    !classSelectionError;
 
   const studentSummaryText = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent === null) {
       return null;
     }
     if (isDarulHudaStudent) {
-      return selectedCampus
-        ? `Yes (Campus: ${selectedCampus.name})`
-        : 'Yes';
+      const details: string[] = [];
+      if (selectedCampus) details.push(selectedCampus.name);
+      if (admissionNumber.trim()) details.push(`Adm: ${admissionNumber.trim()}`);
+      if (selectedClass) details.push(selectedClass.name);
+      return details.length > 0 ? `Yes (${details.join(' · ')})` : 'Yes';
     }
     return 'No';
-  }, [pricing.askDarulHudaStudent, isDarulHudaStudent, selectedCampus]);
+  }, [
+    pricing.askDarulHudaStudent,
+    isDarulHudaStudent,
+    selectedCampus,
+    admissionNumber,
+    selectedClass,
+  ]);
 
   const canContinueStep3 = useMemo(() => {
     if (!paymentMethod) return false;
@@ -301,6 +406,8 @@ export const PrebookWizardPage: React.FC = () => {
   const onStep2Submit = () => {
     setStudentTouched(true);
     setCampusTouched(true);
+    setAdmissionTouched(true);
+    setClassTouched(true);
     if (!canContinueStep2) return;
     setStep(3);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -323,6 +430,14 @@ export const PrebookWizardPage: React.FC = () => {
       finalIsStudent && selectedCampus ? selectedCampus.id : null;
     const finalCampusName =
       finalIsStudent && selectedCampus ? selectedCampus.name : null;
+    const finalAdmissionNumber =
+      finalIsStudent && admissionNumber.trim()
+        ? admissionNumber.trim()
+        : null;
+    const finalClassId =
+      finalIsStudent && selectedClass ? selectedClass.id : null;
+    const finalClassName =
+      finalIsStudent && selectedClass ? selectedClass.name : null;
 
     setSubmitting(true);
     try {
@@ -345,6 +460,9 @@ export const PrebookWizardPage: React.FC = () => {
           isDarulHudaStudent: finalIsStudent,
           campusId: finalCampusId,
           campusName: finalCampusName,
+          admissionNumber: finalAdmissionNumber,
+          classId: finalClassId,
+          className: finalClassName,
         },
         true
       );
@@ -362,6 +480,9 @@ export const PrebookWizardPage: React.FC = () => {
         isDarulHudaStudent: finalIsStudent,
         campusId: finalCampusId,
         campusName: finalCampusName,
+        admissionNumber: finalAdmissionNumber,
+        classId: finalClassId,
+        className: finalClassName,
         createdAtText: new Intl.DateTimeFormat('en-IN', {
           dateStyle: 'medium',
           timeStyle: 'short',
@@ -388,8 +509,12 @@ export const PrebookWizardPage: React.FC = () => {
     setDeliveryMethod(null);
     setIsDarulHudaStudent(null);
     setSelectedCampusId(null);
+    setAdmissionNumber('');
+    setSelectedClassId(null);
     setStudentTouched(false);
     setCampusTouched(false);
+    setAdmissionTouched(false);
+    setClassTouched(false);
   };
 
   const toTelHref = (raw: string) => `tel:${raw.replace(/[^+\d]/g, '')}`;
@@ -549,18 +674,49 @@ export const PrebookWizardPage: React.FC = () => {
                 </span>
               </div>
               {typeof confirmedBooking.isDarulHudaStudent === 'boolean' && (
-                <div className="flex justify-between gap-4">
-                  <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                    Darul Huda Student
-                  </span>
-                  <span className="font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
-                    {confirmedBooking.isDarulHudaStudent
-                      ? confirmedBooking.campusName
-                        ? `Yes (Campus: ${confirmedBooking.campusName})`
-                        : 'Yes'
-                      : 'No'}
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                      Darul Huda Student
+                    </span>
+                    <span className="font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
+                      {confirmedBooking.isDarulHudaStudent ? 'Yes' : 'No'}
+                    </span>
+                  </div>
+                  {confirmedBooking.isDarulHudaStudent &&
+                    confirmedBooking.campusName && (
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                          Campus
+                        </span>
+                        <span className="font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
+                          {confirmedBooking.campusName}
+                        </span>
+                      </div>
+                    )}
+                  {confirmedBooking.isDarulHudaStudent &&
+                    confirmedBooking.admissionNumber && (
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                          Admission No.
+                        </span>
+                        <span className="font-medium font-mono-num text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
+                          {confirmedBooking.admissionNumber}
+                        </span>
+                      </div>
+                    )}
+                  {confirmedBooking.isDarulHudaStudent &&
+                    confirmedBooking.className && (
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                          Class
+                        </span>
+                        <span className="font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF] text-right">
+                          {confirmedBooking.className}
+                        </span>
+                      </div>
+                    )}
+                </>
               )}
               <div className="flex justify-between gap-4">
                 <span className="text-[var(--pub-muted)] dark:text-[#B7B2D9]">
@@ -646,6 +802,8 @@ export const PrebookWizardPage: React.FC = () => {
                       totalAmount: confirmedBooking.totalAmount,
                       isDarulHudaStudent: confirmedBooking.isDarulHudaStudent,
                       campusName: confirmedBooking.campusName,
+                      admissionNumber: confirmedBooking.admissionNumber,
+                      className: confirmedBooking.className,
                       createdAtText: confirmedBooking.createdAtText,
                       brandName: site.brandName,
                       contactAddress: site.contactAddress,
@@ -1132,8 +1290,12 @@ export const PrebookWizardPage: React.FC = () => {
                         onClick={() => {
                           setIsDarulHudaStudent(false);
                           setSelectedCampusId(null);
+                          setAdmissionNumber('');
+                          setSelectedClassId(null);
                           setStudentTouched(true);
                           setCampusTouched(false);
+                          setAdmissionTouched(false);
+                          setClassTouched(false);
                         }}
                         className={`rounded-xl px-4 py-3 border text-left transition-all flex items-center justify-between gap-2 ${
                           isDarulHudaStudent === false
@@ -1175,50 +1337,170 @@ export const PrebookWizardPage: React.FC = () => {
                             duration: 0.18,
                             ease: [0.16, 1, 0.3, 1],
                           }}
-                          className="pt-2 border-t border-[#EADFC8] dark:border-[#2E2756] space-y-2"
+                          className="pt-3 border-t border-[#EADFC8] dark:border-[#2E2756] space-y-4"
                         >
-                          <label
-                            htmlFor="campus-select"
-                            className="block space-y-0.5"
-                          >
-                            <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
-                              {content.campusSelectLabel}
-                              {(activeCampuses.length > 0 ||
-                                pricing.requireCampusSelection) && (
-                                <span className="text-[#DC2626] ml-1">*</span>
-                              )}
-                            </span>
-                            {content.campusSelectLabelMl && (
-                              <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                                {content.campusSelectLabelMl}
+                          {/* Campus Selector */}
+                          <div className="space-y-2">
+                            <label
+                              htmlFor="campus-select"
+                              className="block space-y-0.5"
+                            >
+                              <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                {content.campusSelectLabel}
+                                {(activeCampuses.length > 0 ||
+                                  pricing.requireCampusSelection) && (
+                                  <span className="text-[#DC2626] ml-1">*</span>
+                                )}
                               </span>
-                            )}
-                          </label>
+                              {content.campusSelectLabelMl && (
+                                <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                  {content.campusSelectLabelMl}
+                                </span>
+                              )}
+                            </label>
 
-                          <SearchableCampusSelect
-                            id="campus-select"
-                            variant="public"
-                            campuses={activeCampuses}
-                            value={selectedCampusId}
-                            onChange={(campus) => {
-                              setSelectedCampusId(campus ? campus.id : null);
-                              setCampusTouched(true);
-                            }}
-                            placeholder={content.campusSelectPlaceholder}
-                            emptyText="No campuses available"
-                            error={
-                              campusTouched && campusSelectionError
-                                ? campusSelectionError
-                                : undefined
-                            }
-                          />
+                            <SearchableCampusSelect
+                              id="campus-select"
+                              variant="public"
+                              campuses={activeCampuses}
+                              value={selectedCampusId}
+                              onChange={(campus) => {
+                                const nextCampusId = campus ? campus.id : null;
+                                setSelectedCampusId(nextCampusId);
+                                setCampusTouched(true);
+                                if (
+                                  selectedClassId &&
+                                  nextCampusId &&
+                                  !activeClasses.some(
+                                    (c) =>
+                                      c.id === selectedClassId &&
+                                      c.campusIds.includes(nextCampusId)
+                                  )
+                                ) {
+                                  setSelectedClassId(null);
+                                  setClassTouched(false);
+                                }
+                              }}
+                              placeholder={content.campusSelectPlaceholder}
+                              emptyText="No campuses available"
+                              error={
+                                campusTouched && campusSelectionError
+                                  ? campusSelectionError
+                                  : undefined
+                              }
+                            />
 
-                          {campusSelectionError &&
-                            (campusTouched || activeCampuses.length === 0) && (
-                              <p className="text-xs text-[#DC2626]">
-                                {campusSelectionError}
-                              </p>
-                            )}
+                            {campusSelectionError &&
+                              (campusTouched || activeCampuses.length === 0) && (
+                                <p className="text-xs text-[#DC2626]">
+                                  {campusSelectionError}
+                                </p>
+                              )}
+                          </div>
+
+                          {/* Admission Number & Class Selection */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                              <label
+                                htmlFor="admissionNumber"
+                                className="block space-y-0.5"
+                              >
+                                <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                  {content.admissionNumberLabel}
+                                  {pricing.requireAdmissionNumber && (
+                                    <span className="text-[#DC2626] ml-1">*</span>
+                                  )}
+                                </span>
+                                {content.admissionNumberLabelMl && (
+                                  <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                    {content.admissionNumberLabelMl}
+                                  </span>
+                                )}
+                              </label>
+
+                              <input
+                                id="admissionNumber"
+                                type="text"
+                                maxLength={50}
+                                value={admissionNumber}
+                                onChange={(e) => {
+                                  setAdmissionNumber(e.target.value);
+                                  setAdmissionTouched(true);
+                                }}
+                                onBlur={() => setAdmissionTouched(true)}
+                                placeholder={content.admissionNumberPlaceholder}
+                                className={`w-full px-4 py-2.5 rounded-xl bg-[#FFFBF5] dark:bg-[#0F0B24] border text-[var(--pub-heading)] dark:text-[#F5F3FF] placeholder:text-[#5B5780]/60 dark:placeholder:text-[#B7B2D9]/50 focus:outline-none focus:ring-2 focus:ring-[#D97706]/40 text-sm tabular-nums ${
+                                  admissionTouched && admissionNumberError
+                                    ? 'border-[#DC2626]'
+                                    : 'border-[#EADFC8] dark:border-[#2E2756] focus:border-[var(--pub-accent)]'
+                                }`}
+                              />
+
+                              {admissionTouched && admissionNumberError && (
+                                <p className="text-xs text-[#DC2626]">
+                                  {admissionNumberError}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="space-y-2">
+                              <label
+                                htmlFor="class-select"
+                                className="block space-y-0.5"
+                              >
+                                <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                  {content.classSelectLabel}
+                                  {(availableClassesForCampus.length > 0 ||
+                                    pricing.requireClassSelection) && (
+                                    <span className="text-[#DC2626] ml-1">*</span>
+                                  )}
+                                </span>
+                                {content.classSelectLabelMl && (
+                                  <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                    {content.classSelectLabelMl}
+                                  </span>
+                                )}
+                              </label>
+
+                              <SearchableClassSelect
+                                id="class-select"
+                                variant="public"
+                                classes={availableClassesForCampus}
+                                value={selectedClassId}
+                                disabled={
+                                  activeCampuses.length > 0 && !selectedCampusId
+                                }
+                                onChange={(cls) => {
+                                  setSelectedClassId(cls ? cls.id : null);
+                                  setClassTouched(true);
+                                }}
+                                placeholder={
+                                  activeCampuses.length > 0 && !selectedCampusId
+                                    ? 'Select a campus first...'
+                                    : content.classSelectPlaceholder
+                                }
+                                emptyText={
+                                  activeCampuses.length > 0 && !selectedCampusId
+                                    ? 'Select a campus first'
+                                    : 'No classes assigned to this campus'
+                                }
+                                error={
+                                  classTouched && classSelectionError
+                                    ? classSelectionError
+                                    : undefined
+                                }
+                              />
+
+                              {classSelectionError &&
+                                (classTouched ||
+                                  (selectedCampusId !== null &&
+                                    availableClassesForCampus.length === 0)) && (
+                                  <p className="text-xs text-[#DC2626]">
+                                    {classSelectionError}
+                                  </p>
+                                )}
+                            </div>
+                          </div>
                         </motion.div>
                       )}
                     </AnimatePresence>

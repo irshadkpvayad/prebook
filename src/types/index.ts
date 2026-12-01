@@ -28,6 +28,9 @@ export interface Booking {
   isDarulHudaStudent?: boolean | null;
   campusId?: string | null;
   campusName?: string | null;
+  admissionNumber?: string | null;
+  classId?: string | null;
+  className?: string | null;
   createdAt: Timestamp | Date | null;
   updatedAt: Timestamp | Date | null;
 }
@@ -54,12 +57,26 @@ export interface BookingInput {
   isDarulHudaStudent?: boolean | null;
   campusId?: string | null;
   campusName?: string | null;
+  admissionNumber?: string | null;
+  classId?: string | null;
+  className?: string | null;
 }
 
 export interface Campus {
   id: string;
   name: string;
   nameMl: string;
+  active: boolean;
+  order: number;
+  createdAt: Timestamp | Date | null;
+  updatedAt: Timestamp | Date | null;
+}
+
+export interface StudentClass {
+  id: string;
+  name: string;
+  nameMl: string;
+  campusIds: string[];
   active: boolean;
   order: number;
   createdAt: Timestamp | Date | null;
@@ -95,6 +112,8 @@ export interface PricingSettings {
   closedMessage: string;
   askDarulHudaStudent: boolean;
   requireCampusSelection: boolean;
+  requireAdmissionNumber: boolean;
+  requireClassSelection: boolean;
   formFields: Record<FormFieldKey, FormFieldConfig>;
   updatedAt?: Timestamp | Date | null;
 }
@@ -135,6 +154,12 @@ export interface ContentSettings {
   campusSelectLabel: string;
   campusSelectLabelMl: string;
   campusSelectPlaceholder: string;
+  admissionNumberLabel: string;
+  admissionNumberLabelMl: string;
+  admissionNumberPlaceholder: string;
+  classSelectLabel: string;
+  classSelectLabelMl: string;
+  classSelectPlaceholder: string;
   buttonLabels: {
     back: string;
     continue: string;
