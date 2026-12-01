@@ -252,3 +252,54 @@ export async function bulkDeleteClasses(ids: string[]): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, 'classes/bulk-delete');
   }
 }
+
+export interface BulkClassImportOp {
+  mode: 'create' | 'update';
+  id?: string;
+  name: string;
+  nameMl: string;
+  campusIds: string[];
+  active: boolean;
+}
+
+export async function bulkImportClasses(
+  ops: BulkClassImportOp[],
+  startingOrder: number
+): Promise<void> {
+  if (ops.length === 0) return;
+  try {
+    let nextOrder = Math.max(0, Math.round(Number(startingOrder) || 0));
+    for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+      const chunk = ops.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const cleanCampusIds = sanitizeCampusIds(op.campusIds);
+        if (op.mode === 'update' && op.id) {
+          batch.update(doc(db, 'classes', op.id), {
+            name: op.name.trim().slice(0, 200),
+            nameMl: op.nameMl.trim().slice(0, 200),
+            campusIds: cleanCampusIds,
+            active: Boolean(op.active),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const ref = doc(collection(db, 'classes'));
+          batch.set(ref, {
+            name: op.name.trim().slice(0, 200),
+            nameMl: op.nameMl.trim().slice(0, 200),
+            campusIds: cleanCampusIds,
+            active: Boolean(op.active),
+            order: nextOrder,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          nextOrder += 1;
+        }
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'classes/bulk-import');
+  }
+}
+

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   ArrowDownAZ,
@@ -8,6 +9,9 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Download,
+  FileSpreadsheet,
   GraduationCap,
   GripVertical,
   Loader2,
@@ -16,6 +20,7 @@ import {
   Search,
   Square,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -25,16 +30,38 @@ import { subscribeAllCampuses } from '../../services/campusService';
 import {
   bulkAssignCampusesToClasses,
   bulkDeleteClasses,
+  bulkImportClasses,
   bulkSetClassesActive,
   createStudentClass,
   deleteStudentClass,
   reorderStudentClasses,
   subscribeAllClasses,
   updateStudentClass,
+  type BulkClassImportOp,
 } from '../../services/classService';
 import type { Campus, StudentClass } from '../../types';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
+
+const DEMO_PASTE_LINES = [
+  'Class 1',
+  'Class 2',
+  'Plus One',
+  'Plus Two',
+  'Degree 1st Year',
+].join('\n');
+
+const DEMO_PASTE_ML_EXAMPLE = 'Class 1 | ക്ലാസ് 1';
+
+interface PreviewRow {
+  rowNum: number;
+  name: string;
+  nameMl: string;
+  active: boolean;
+  status: 'new' | 'update' | 'skipped' | 'invalid';
+  reason: string;
+  existingId?: string;
+}
 
 const PAGE_SIZE = 20;
 
@@ -224,6 +251,21 @@ export const ClassesPage: React.FC = () => {
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
   const [bulkCampusIds, setBulkCampusIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  // Bulk Add Modal (Paste Text + Upload Excel)
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkTab, setBulkTab] = useState<'paste' | 'excel'>('paste');
+  const [pasteText, setPasteText] = useState('');
+  const [bulkImportCampusIds, setBulkImportCampusIds] = useState<string[]>([]);
+  const [excelMode, setExcelMode] = useState<'skip' | 'update'>('skip');
+  const [excelFileName, setExcelFileName] = useState('');
+  const [excelError, setExcelError] = useState('');
+  const [excelRawRows, setExcelRawRows] = useState<
+    Array<{ rowNum: number; name: string; nameMl: string; active: boolean }>
+  >([]);
+  const [importing, setImporting] = useState(false);
+  const [dragOverFile, setDragOverFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const paramCampus = searchParams.get('campusId');
@@ -548,6 +590,341 @@ export const ClassesPage: React.FC = () => {
     }
   };
 
+  const openBulkAddModal = () => {
+    setBulkImportCampusIds(campuses.map((c) => c.id));
+    setBulkTab('paste');
+    setBulkModalOpen(true);
+  };
+
+  // Export Classes (.xlsx)
+  const handleExportClasses = () => {
+    const rows = classes.map((cls) => ({
+      'Class Name': cls.name,
+      'Malayalam Name (optional)': cls.nameMl || '',
+      'Active (Yes/No)': cls.active ? 'Yes' : 'No',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Classes');
+    XLSX.writeFile(
+      wb,
+      `al-huda-classes-${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
+  };
+
+  // Download Demo Excel
+  const handleDownloadDemoExcel = () => {
+    const rows = [
+      {
+        'Class Name': 'Class 1',
+        'Malayalam Name (optional)': 'ക്ലാസ് 1',
+        'Active (Yes/No)': 'Yes',
+      },
+      {
+        'Class Name': 'Class 2',
+        'Malayalam Name (optional)': 'ക്ലാസ് 2',
+        'Active (Yes/No)': 'Yes',
+      },
+      {
+        'Class Name': 'Plus One',
+        'Malayalam Name (optional)': 'പ്ലസ് വൺ',
+        'Active (Yes/No)': 'Yes',
+      },
+      {
+        'Class Name': 'Degree 1st Year',
+        'Malayalam Name (optional)': 'ഡിഗ്രി ഒന്നാം വർഷം',
+        'Active (Yes/No)': 'Yes',
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Classes');
+    XLSX.writeFile(wb, 'class-demo.xlsx');
+  };
+
+  // Paste Text Preview
+  const pastePreview = useMemo<PreviewRow[]>(() => {
+    const lines = pasteText.split(/\r?\n/);
+    const seen = new Set<string>();
+    const rows: PreviewRow[] = [];
+
+    lines.forEach((rawLine, idx) => {
+      const trimmedLine = rawLine.trim();
+      if (!trimmedLine) return;
+
+      const pipeIndex = trimmedLine.indexOf('|');
+      const name =
+        pipeIndex >= 0 ? trimmedLine.slice(0, pipeIndex).trim() : trimmedLine;
+      const nameMl =
+        pipeIndex >= 0 ? trimmedLine.slice(pipeIndex + 1).trim() : '';
+
+      if (!name) {
+        rows.push({
+          rowNum: idx + 1,
+          name: trimmedLine,
+          nameMl,
+          active: true,
+          status: 'invalid',
+          reason: 'Missing English class name before "|"',
+        });
+        return;
+      }
+
+      if (name.length > 200 || nameMl.length > 200) {
+        rows.push({
+          rowNum: idx + 1,
+          name: name.slice(0, 40) + '...',
+          nameMl,
+          active: true,
+          status: 'invalid',
+          reason: 'Exceeds 200 character limit',
+        });
+        return;
+      }
+
+      const norm = name.toLowerCase();
+      if (seen.has(norm)) {
+        rows.push({
+          rowNum: idx + 1,
+          name,
+          nameMl,
+          active: true,
+          status: 'skipped',
+          reason: 'Duplicate line in paste input',
+        });
+        return;
+      }
+      seen.add(norm);
+
+      if (existingNameMap.has(norm)) {
+        rows.push({
+          rowNum: idx + 1,
+          name,
+          nameMl,
+          active: true,
+          status: 'skipped',
+          reason: 'Already exists in classes',
+        });
+        return;
+      }
+
+      rows.push({
+        rowNum: idx + 1,
+        name,
+        nameMl,
+        active: true,
+        status: 'new',
+        reason: 'Ready to add',
+      });
+    });
+
+    return rows;
+  }, [pasteText, existingNameMap]);
+
+  // Excel File Parsing
+  const handleExcelFile = async (file: File) => {
+    setExcelError('');
+    setExcelFileName(file.name);
+    setExcelRawRows([]);
+
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheetName = wb.SheetNames[0];
+      if (!firstSheetName) {
+        setExcelError('The uploaded workbook has no sheets.');
+        return;
+      }
+      const sheet = wb.Sheets[firstSheetName];
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+      });
+
+      if (matrix.length === 0) {
+        setExcelError('The uploaded file is empty.');
+        return;
+      }
+
+      const headers = matrix[0].map((cell) =>
+        String(cell ?? '')
+          .trim()
+          .toLowerCase()
+      );
+      const nameColIdx = headers.findIndex(
+        (h) => h === 'class name' || h === 'class' || h === 'name'
+      );
+      if (nameColIdx === -1) {
+        setExcelError(
+          'Missing required column "Class Name". Download the demo Excel template to verify column headers.'
+        );
+        return;
+      }
+
+      const mlColIdx = headers.findIndex(
+        (h) =>
+          h === 'malayalam name (optional)' ||
+          h === 'malayalam name' ||
+          h === 'name ml' ||
+          h === 'malayalam'
+      );
+      const activeColIdx = headers.findIndex(
+        (h) =>
+          h === 'active (yes/no)' || h === 'active' || h === 'status'
+      );
+
+      const parsed: Array<{
+        rowNum: number;
+        name: string;
+        nameMl: string;
+        active: boolean;
+      }> = [];
+
+      for (let r = 1; r < matrix.length; r++) {
+        const row = matrix[r];
+        if (!row) continue;
+        const name = String(row[nameColIdx] ?? '').trim();
+        const nameMl = mlColIdx >= 0 ? String(row[mlColIdx] ?? '').trim() : '';
+        const rawActive =
+          activeColIdx >= 0
+            ? String(row[activeColIdx] ?? '')
+                .trim()
+                .toLowerCase()
+            : 'yes';
+
+        if (!name && !nameMl) continue;
+
+        const isInactive =
+          rawActive === 'no' ||
+          rawActive === 'false' ||
+          rawActive === '0' ||
+          rawActive === 'inactive';
+
+        parsed.push({
+          rowNum: r + 1,
+          name,
+          nameMl,
+          active: !isInactive,
+        });
+      }
+
+      if (parsed.length === 0) {
+        setExcelError('No data rows found beneath the header row.');
+        return;
+      }
+
+      setExcelRawRows(parsed);
+    } catch (err) {
+      console.error(err);
+      setExcelError(
+        'Could not parse file. Please upload a valid .xlsx, .xls, or .csv file.'
+      );
+    }
+  };
+
+  // Excel Preview
+  const excelPreview = useMemo<PreviewRow[]>(() => {
+    const seen = new Set<string>();
+    return excelRawRows.map((row) => {
+      if (!row.name) {
+        return {
+          ...row,
+          status: 'invalid',
+          reason: 'Class Name is empty',
+        };
+      }
+      if (row.name.length > 200 || row.nameMl.length > 200) {
+        return {
+          ...row,
+          status: 'invalid',
+          reason: 'Exceeds 200 character limit',
+        };
+      }
+      const norm = row.name.toLowerCase();
+      if (seen.has(norm)) {
+        return {
+          ...row,
+          status: 'skipped',
+          reason: 'Duplicate row in file',
+        };
+      }
+      seen.add(norm);
+
+      const existing = existingNameMap.get(norm);
+      if (existing) {
+        if (excelMode === 'update') {
+          return {
+            ...row,
+            status: 'update',
+            reason: 'Updates Malayalam name, campuses & active status',
+            existingId: existing.id,
+          };
+        }
+        return {
+          ...row,
+          status: 'skipped',
+          reason: 'Already exists (skipped)',
+        };
+      }
+
+      return {
+        ...row,
+        status: 'new',
+        reason: 'Ready to add',
+      };
+    });
+  }, [excelRawRows, existingNameMap, excelMode]);
+
+  const activePreviewRows = bulkTab === 'paste' ? pastePreview : excelPreview;
+  const actionableOps = useMemo<BulkClassImportOp[]>(() => {
+    return activePreviewRows
+      .filter((r) => r.status === 'new' || r.status === 'update')
+      .map((r) => ({
+        mode: r.status === 'update' ? 'update' : 'create',
+        id: r.existingId,
+        name: r.name,
+        nameMl: r.nameMl,
+        campusIds: bulkImportCampusIds,
+        active: r.active,
+      }));
+  }, [activePreviewRows, bulkImportCampusIds]);
+
+  const skippedCount = activePreviewRows.filter(
+    (r) => r.status === 'skipped' || r.status === 'invalid'
+  ).length;
+
+  const handleConfirmImport = async () => {
+    if (actionableOps.length === 0) return;
+    setImporting(true);
+    try {
+      const nextOrder =
+        classes.length > 0
+          ? Math.max(...classes.map((c) => c.order ?? 0)) + 1
+          : 0;
+      await bulkImportClasses(actionableOps, nextOrder);
+      const addedCount = actionableOps.filter((o) => o.mode === 'create').length;
+      const updatedCount = actionableOps.filter((o) => o.mode === 'update').length;
+      if (updatedCount > 0) {
+        showToast(
+          `${addedCount} added, ${updatedCount} updated, ${skippedCount} skipped.`,
+          'success'
+        );
+      } else {
+        showToast(`${addedCount} added, ${skippedCount} skipped.`, 'success');
+      }
+      setBulkModalOpen(false);
+      setPasteText('');
+      setExcelRawRows([]);
+      setExcelFileName('');
+      setExcelError('');
+    } catch (err) {
+      console.error(err);
+      showToast('Bulk import failed. Please try again.', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const activeTotal = classes.filter((c) => c.active).length;
 
   return (
@@ -575,6 +952,25 @@ export const ClassesPage: React.FC = () => {
               <ArrowDownAZ className="w-4 h-4 text-slate-500" />
             )}
             <span>Sort A–Z</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={classes.length === 0}
+            onClick={handleExportClasses}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 transition-colors"
+          >
+            <Download className="w-4 h-4 text-slate-500" />
+            <span>Export classes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openBulkAddModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-[#0F766E] transition-colors"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Bulk Add</span>
           </button>
 
           <button
@@ -709,7 +1105,7 @@ export const ClassesPage: React.FC = () => {
             </p>
             <p className="text-xs text-[#64748B]">
               {classes.length === 0
-                ? 'Add classes and assign them to campuses so Darul Huda students can choose their class.'
+                ? 'Add classes individually or use Bulk Add to import from text or Excel.'
                 : 'Try clearing the search query or switching filters.'}
             </p>
             {classes.length === 0 && (
@@ -721,6 +1117,14 @@ export const ClassesPage: React.FC = () => {
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Class</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openBulkAddModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Bulk Add</span>
                 </button>
               </div>
             )}
@@ -1194,6 +1598,335 @@ export const ClassesPage: React.FC = () => {
         onCancel={() => setBulkDeleteOpen(false)}
         onConfirm={handleBulkDeleteConfirm}
       />
+
+      {/* Bulk Add Modal (Paste Text + Upload Excel) */}
+      {bulkModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+              <div>
+                <h2 className="text-lg font-bold text-[#0F172A]">
+                  Bulk Add Classes
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Paste a list or upload an Excel / CSV spreadsheet with live preview and campus assignment
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkModalOpen(false)}
+                aria-label="Close bulk add modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Tabs */}
+            <div className="px-6 pt-3 border-b border-slate-200 flex items-center gap-2 bg-slate-50/70 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBulkTab('paste')}
+                className={`px-4 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                  bulkTab === 'paste'
+                    ? 'border-[#0D9488] text-[#0F766E] bg-white'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Paste Text
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkTab('excel')}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                  bulkTab === 'excel'
+                    ? 'border-[#0D9488] text-[#0F766E] bg-white'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Upload Excel</span>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm">
+              {bulkTab === 'paste' ? (
+                <>
+                  {/* Demo Text Box */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Demo Text
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPasteText(DEMO_PASTE_LINES)}
+                          className="px-2.5 py-1 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold"
+                        >
+                          Use demo text
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                DEMO_PASTE_LINES
+                              );
+                              showToast('Demo text copied!', 'success');
+                            } catch {
+                              showToast('Could not copy automatically.', 'info');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Copy demo</span>
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="text-xs font-mono bg-white border border-slate-200 rounded-lg p-3 text-slate-700 overflow-x-auto leading-relaxed">
+                      {DEMO_PASTE_LINES}
+                    </pre>
+                    <p className="text-xs text-slate-500">
+                      Optional Malayalam name format:{' '}
+                      <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-malayalam text-slate-700">
+                        {DEMO_PASTE_ML_EXAMPLE}
+                      </code>
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                      Enter one class per line
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      placeholder="Class 1&#10;Plus One | പ്ലസ് വൺ"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-malayalam focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-800">
+                        Need a spreadsheet template?
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        Includes columns: Class Name, Malayalam Name (optional), Active (Yes/No)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadDemoExcel}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-teal-300 text-xs font-semibold text-[#0F766E]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Demo Excel</span>
+                    </button>
+                  </div>
+
+                  {/* Drag & Drop Excel Uploader */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverFile(true);
+                    }}
+                    onDragLeave={() => setDragOverFile(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOverFile(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) handleExcelFile(file);
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`rounded-xl border-2 border-dashed p-8 text-center cursor-pointer transition-colors ${
+                      dragOverFile
+                        ? 'border-[#0D9488] bg-teal-50/70'
+                        : 'border-slate-300 hover:border-[#0D9488] bg-slate-50/40'
+                    }`}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleExcelFile(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <Upload className="w-8 h-8 text-[#0D9488] mx-auto mb-2" />
+                    <div className="text-sm font-semibold text-slate-800">
+                      {excelFileName
+                        ? `Loaded: ${excelFileName}`
+                        : 'Drag and drop an Excel or CSV file here, or click to browse'}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      Supports .xlsx, .xls, and .csv files
+                    </div>
+                  </div>
+
+                  {excelError && (
+                    <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-[#DC2626]">
+                      {excelError}
+                    </div>
+                  )}
+
+                  {/* Duplicate Handling Options */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer text-xs ${
+                        excelMode === 'skip'
+                          ? 'border-[#0D9488] bg-teal-50/60 text-[#0F766E]'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={excelMode === 'skip'}
+                        onChange={() => setExcelMode('skip')}
+                        className="mt-0.5 accent-[#0D9488]"
+                      />
+                      <div>
+                        <div className="font-semibold">
+                          Skip existing classes
+                        </div>
+                        <div className="text-[11px] opacity-80">
+                          Default: keep existing classes untouched
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer text-xs ${
+                        excelMode === 'update'
+                          ? 'border-[#0D9488] bg-teal-50/60 text-[#0F766E]'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={excelMode === 'update'}
+                        onChange={(e) =>
+                          setExcelMode(e.target.checked ? 'update' : 'skip')
+                        }
+                        className="mt-0.5 accent-[#0D9488]"
+                      />
+                      <div>
+                        <div className="font-semibold">
+                          Update existing classes&apos; Malayalam name, campuses and active status
+                        </div>
+                        <div className="text-[11px] opacity-80">
+                          Matches by Class Name (case-insensitive)
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </>
+              )}
+
+              {/* Campus Assignment for Imported Classes */}
+              <div className="pt-1 border-t border-slate-200">
+                <CampusAssignmentChecklist
+                  campuses={campuses}
+                  selectedIds={bulkImportCampusIds}
+                  onChange={setBulkImportCampusIds}
+                />
+              </div>
+
+              {/* Live Preview Table */}
+              {activePreviewRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                    <span>Preview ({activePreviewRows.length} row(s))</span>
+                    <span className="tabular-nums">
+                      {actionableOps.length} ready · {skippedCount} skipped/invalid
+                    </span>
+                  </div>
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2">#</th>
+                          <th className="px-3 py-2">Class Name</th>
+                          <th className="px-3 py-2">Malayalam Name</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {activePreviewRows.map((row, idx) => (
+                          <tr key={`${row.rowNum}-${idx}`}>
+                            <td className="px-3 py-2 tabular-nums text-slate-400">
+                              {row.rowNum}
+                            </td>
+                            <td className="px-3 py-2 font-medium text-slate-900">
+                              {row.name || '—'}
+                            </td>
+                            <td className="px-3 py-2 font-malayalam text-slate-600">
+                              {row.nameMl || '—'}
+                            </td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded border font-semibold capitalize ${
+                                  row.status === 'new'
+                                    ? 'bg-green-50 border-green-200 text-[#16A34A]'
+                                    : row.status === 'update'
+                                      ? 'bg-teal-50 border-teal-200 text-[#0F766E]'
+                                      : row.status === 'skipped'
+                                        ? 'bg-amber-50 border-amber-200 text-amber-700'
+                                        : 'bg-red-50 border-red-200 text-[#DC2626]'
+                                }`}
+                              >
+                                {row.status === 'skipped'
+                                  ? 'Duplicate / Skipped'
+                                  : row.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-slate-500">
+                              {row.reason}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-500 tabular-nums">
+                {actionableOps.length} class(es) will be saved
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-200/70"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={importing || actionableOps.length === 0}
+                  onClick={handleConfirmImport}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-sm font-semibold"
+                >
+                  {importing && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Confirm Import ({actionableOps.length})</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
