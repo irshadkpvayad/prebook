@@ -2,7 +2,6 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Facebook,
-  Heart,
   Instagram,
   Mail,
   MapPin,
@@ -179,11 +178,6 @@ export const PublicFooter: React.FC = () => {
             >
               Admin
             </Link>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span>Made with</span>
-            <Heart className="w-3.5 h-3.5 text-[#7C1D3F] dark:text-[#FB7185] fill-[#7C1D3F] dark:fill-[#FB7185]" />
-            <span>by {site.madeWithLoveText}</span>
           </div>
         </div>
       </div>
