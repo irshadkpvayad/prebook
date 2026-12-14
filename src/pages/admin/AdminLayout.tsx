@@ -21,6 +21,7 @@ import {
   Menu,
   Shield,
   Sliders,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -31,6 +32,7 @@ const NAV_ITEMS = [
   { to: '/admin/campuses', label: 'Campuses', icon: Building2 },
   { to: '/admin/classes', label: 'Classes', icon: GraduationCap },
   { to: '/admin/departments', label: 'Departments', icon: Layers },
+  { to: '/admin/students', label: 'Students', icon: Users },
   { to: '/admin/pricing', label: 'Form & Pricing', icon: Sliders },
   { to: '/admin/content', label: 'Step Content', icon: FileText },
   { to: '/admin/payment', label: 'Payment Settings', icon: CreditCard },

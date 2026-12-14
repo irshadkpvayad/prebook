@@ -18,6 +18,7 @@ import { PaymentSettingsPage } from './pages/admin/PaymentSettingsPage';
 import { PricingSettingsPage } from './pages/admin/PricingSettingsPage';
 import { SiteContentPage } from './pages/admin/SiteContentPage';
 import { StepContentPage } from './pages/admin/StepContentPage';
+import { StudentsPage } from './pages/admin/StudentsPage';
 import { HomePage } from './pages/public/HomePage';
 import { NotFoundPage } from './pages/public/NotFoundPage';
 import { PrebookWizardPage } from './pages/public/PrebookWizardPage';
@@ -51,6 +52,7 @@ export default function App() {
                 <Route path="campuses" element={<CampusesPage />} />
                 <Route path="classes" element={<ClassesPage />} />
                 <Route path="departments" element={<DepartmentsPage />} />
+                <Route path="students" element={<StudentsPage />} />
                 <Route path="pricing" element={<PricingSettingsPage />} />
                 <Route path="content" element={<StepContentPage />} />
                 <Route path="payment" element={<PaymentSettingsPage />} />

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -39,12 +39,14 @@ import {
 import { subscribeActiveCampuses } from '../../services/campusService';
 import { subscribeActiveClasses } from '../../services/classService';
 import { subscribeActiveDepartments } from '../../services/departmentService';
+import { lookupStudentByEnrollment } from '../../services/studentService';
 import type {
   Campus,
   DeliveryMethod,
   Department,
   PaymentMethod,
   PricingSettings,
+  Student,
   StudentClass,
 } from '../../types';
 import {
@@ -176,6 +178,10 @@ export const PrebookWizardPage: React.FC = () => {
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [matchedStudent, setMatchedStudent] = useState<Student | null>(null);
+  const [studentLookupLoading, setStudentLookupLoading] = useState(false);
+  const autoFilledNameRef = useRef<string | null>(null);
+  const lookupRequestIdRef = useRef(0);
 
   const schema = useMemo(() => buildPersonalSchema(pricing), [pricing]);
 
@@ -183,6 +189,8 @@ export const PrebookWizardPage: React.FC = () => {
     register,
     handleSubmit,
     getValues,
+    setValue,
+    reset,
     watch,
     formState: { errors, isValid },
   } = useForm<PersonalFormValues>({
@@ -294,7 +302,67 @@ export const PrebookWizardPage: React.FC = () => {
   const hasDepartments = availableDepartmentsForCampus.length > 0;
   const hasClasses = availableClassesForCampus.length > 0;
   const showDepartmentField = hasDepartments;
+  const showDepartmentSelect =
+    showDepartmentField && !matchedStudent?.departmentName;
   const showClassField = !(hasDepartments && !hasClasses);
+
+  useEffect(() => {
+    const trimmedEnrollment = admissionNumber.trim();
+    if (
+      !pricing.askDarulHudaStudent ||
+      isDarulHudaStudent !== true ||
+      !selectedCampusId ||
+      !trimmedEnrollment
+    ) {
+      lookupRequestIdRef.current += 1;
+      setMatchedStudent(null);
+      setStudentLookupLoading(false);
+      return;
+    }
+
+    const requestId = ++lookupRequestIdRef.current;
+    setStudentLookupLoading(true);
+    let cancelled = false;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const student = await lookupStudentByEnrollment(
+          selectedCampusId,
+          trimmedEnrollment
+        );
+        if (cancelled || requestId !== lookupRequestIdRef.current) return;
+        setMatchedStudent(student);
+        if (student) {
+          const currentName = getValues('fullName').trim();
+          if (!currentName || currentName === autoFilledNameRef.current) {
+            setValue('fullName', student.name, { shouldValidate: true });
+            autoFilledNameRef.current = student.name;
+          }
+        }
+      } catch (err) {
+        if (!cancelled && requestId === lookupRequestIdRef.current) {
+          console.error('Failed to look up student:', err);
+          setMatchedStudent(null);
+        }
+      } finally {
+        if (!cancelled && requestId === lookupRequestIdRef.current) {
+          setStudentLookupLoading(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    pricing.askDarulHudaStudent,
+    isDarulHudaStudent,
+    selectedCampusId,
+    admissionNumber,
+    getValues,
+    setValue,
+  ]);
 
   useEffect(() => {
     if (
@@ -384,13 +452,15 @@ export const PrebookWizardPage: React.FC = () => {
   const admissionNumberError = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
     const trimmed = admissionNumber.trim();
+    const useEnrollmentTerm =
+      hasDepartments || Boolean(matchedStudent?.departmentName);
     if (trimmed.length > 50) {
-      return hasDepartments
+      return useEnrollmentTerm
         ? 'Enrollment number must be 50 characters or fewer.'
         : 'Admission number must be 50 characters or fewer.';
     }
     if (pricing.requireAdmissionNumber && !trimmed) {
-      return hasDepartments
+      return useEnrollmentTerm
         ? 'Please enter your enrollment number to continue.'
         : 'Please enter your admission number to continue.';
     }
@@ -401,11 +471,13 @@ export const PrebookWizardPage: React.FC = () => {
     isDarulHudaStudent,
     admissionNumber,
     hasDepartments,
+    matchedStudent,
   ]);
 
   const departmentSelectionError = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
-    if (!showDepartmentField) return null;
+    if (matchedStudent?.departmentName) return null;
+    if (!showDepartmentSelect) return null;
     if (!selectedDepartmentId && pricing.requireDepartmentSelection) {
       return 'Please select your department to continue.';
     }
@@ -414,7 +486,8 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.askDarulHudaStudent,
     pricing.requireDepartmentSelection,
     isDarulHudaStudent,
-    showDepartmentField,
+    matchedStudent,
+    showDepartmentSelect,
     selectedDepartmentId,
   ]);
 
@@ -461,11 +534,16 @@ export const PrebookWizardPage: React.FC = () => {
       if (selectedCampus) details.push(selectedCampus.name);
       if (admissionNumber.trim()) {
         details.push(
-          `${hasDepartments ? 'Enr' : 'Adm'}: ${admissionNumber.trim()}`
+          `${hasDepartments || matchedStudent?.departmentName ? 'Enr' : 'Adm'}: ${admissionNumber.trim()}`
         );
       }
-      if (showDepartmentField && selectedDepartment) {
-        details.push(selectedDepartment.name);
+      const effectiveDepartmentName =
+        matchedStudent?.departmentName ||
+        (showDepartmentField && selectedDepartment
+          ? selectedDepartment.name
+          : null);
+      if (effectiveDepartmentName) {
+        details.push(effectiveDepartmentName);
       }
       if (showClassField && selectedClass) {
         details.push(selectedClass.name);
@@ -479,6 +557,7 @@ export const PrebookWizardPage: React.FC = () => {
     selectedCampus,
     admissionNumber,
     hasDepartments,
+    matchedStudent,
     showDepartmentField,
     selectedDepartment,
     showClassField,
@@ -534,14 +613,18 @@ export const PrebookWizardPage: React.FC = () => {
       finalIsStudent && admissionNumber.trim()
         ? admissionNumber.trim()
         : null;
-    const finalDepartmentId =
-      finalIsStudent && showDepartmentField && selectedDepartment
-        ? selectedDepartment.id
-        : null;
-    const finalDepartmentName =
-      finalIsStudent && showDepartmentField && selectedDepartment
-        ? selectedDepartment.name
-        : null;
+    const finalDepartmentId = finalIsStudent
+      ? matchedStudent?.departmentId ||
+        (showDepartmentField && selectedDepartment
+          ? selectedDepartment.id
+          : null)
+      : null;
+    const finalDepartmentName = finalIsStudent
+      ? matchedStudent?.departmentName ||
+        (showDepartmentField && selectedDepartment
+          ? selectedDepartment.name
+          : null)
+      : null;
     const finalClassId =
       finalIsStudent && showClassField && selectedClass
         ? selectedClass.id
@@ -599,7 +682,9 @@ export const PrebookWizardPage: React.FC = () => {
         departmentName: finalDepartmentName,
         classId: finalClassId,
         className: finalClassName,
-        hasDepartments: Boolean(finalIsStudent && hasDepartments),
+        hasDepartments: Boolean(
+          finalIsStudent && (hasDepartments || matchedStudent?.departmentName)
+        ),
         createdAtText: new Intl.DateTimeFormat('en-IN', {
           dateStyle: 'medium',
           timeStyle: 'short',
@@ -634,6 +719,10 @@ export const PrebookWizardPage: React.FC = () => {
     setAdmissionTouched(false);
     setDepartmentTouched(false);
     setClassTouched(false);
+    setMatchedStudent(null);
+    setStudentLookupLoading(false);
+    autoFilledNameRef.current = null;
+    reset();
   };
 
   const toTelHref = (raw: string) => `tel:${raw.replace(/[^+\d]/g, '')}`;
@@ -1428,6 +1517,16 @@ export const PrebookWizardPage: React.FC = () => {
                           setAdmissionNumber('');
                           setSelectedDepartmentId(null);
                           setSelectedClassId(null);
+                          setMatchedStudent(null);
+                          setStudentLookupLoading(false);
+                          if (
+                            autoFilledNameRef.current &&
+                            getValues('fullName').trim() ===
+                              autoFilledNameRef.current
+                          ) {
+                            setValue('fullName', '', { shouldValidate: true });
+                          }
+                          autoFilledNameRef.current = null;
                           setStudentTouched(true);
                           setCampusTouched(false);
                           setAdmissionTouched(false);
@@ -1504,6 +1603,7 @@ export const PrebookWizardPage: React.FC = () => {
                               onChange={(campus) => {
                                 const nextCampusId = campus ? campus.id : null;
                                 setSelectedCampusId(nextCampusId);
+                                setMatchedStudent(null);
                                 setCampusTouched(true);
                                 if (
                                   selectedDepartmentId &&
@@ -1551,8 +1651,8 @@ export const PrebookWizardPage: React.FC = () => {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div
                               className={`space-y-2 ${
-                                (showDepartmentField && showClassField) ||
-                                (!showDepartmentField && !showClassField)
+                                (showDepartmentSelect && showClassField) ||
+                                (!showDepartmentSelect && !showClassField)
                                   ? 'sm:col-span-2'
                                   : ''
                               }`}
@@ -1562,18 +1662,21 @@ export const PrebookWizardPage: React.FC = () => {
                                 className="block space-y-0.5"
                               >
                                 <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
-                                  {hasDepartments
+                                  {hasDepartments ||
+                                  Boolean(matchedStudent?.departmentName)
                                     ? content.enrollmentNumberLabel
                                     : content.admissionNumberLabel}
                                   {pricing.requireAdmissionNumber && (
                                     <span className="text-[#DC2626] ml-1">*</span>
                                   )}
                                 </span>
-                                {(hasDepartments
+                                {(hasDepartments ||
+                                Boolean(matchedStudent?.departmentName)
                                   ? content.enrollmentNumberLabelMl
                                   : content.admissionNumberLabelMl) && (
                                   <span className="block font-malayalam text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
-                                    {hasDepartments
+                                    {hasDepartments ||
+                                    Boolean(matchedStudent?.departmentName)
                                       ? content.enrollmentNumberLabelMl
                                       : content.admissionNumberLabelMl}
                                   </span>
@@ -1591,7 +1694,8 @@ export const PrebookWizardPage: React.FC = () => {
                                 }}
                                 onBlur={() => setAdmissionTouched(true)}
                                 placeholder={
-                                  hasDepartments
+                                  hasDepartments ||
+                                  Boolean(matchedStudent?.departmentName)
                                     ? content.enrollmentNumberPlaceholder
                                     : content.admissionNumberPlaceholder
                                 }
@@ -1602,6 +1706,13 @@ export const PrebookWizardPage: React.FC = () => {
                                 }`}
                               />
 
+                              {studentLookupLoading && (
+                                <div className="flex items-center gap-1.5 text-xs text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--pub-accent)]" />
+                                  <span>Checking student record...</span>
+                                </div>
+                              )}
+
                               {admissionTouched && admissionNumberError && (
                                 <p className="text-xs text-[#DC2626]">
                                   {admissionNumberError}
@@ -1609,7 +1720,7 @@ export const PrebookWizardPage: React.FC = () => {
                               )}
                             </div>
 
-                            {showDepartmentField && (
+                            {showDepartmentSelect && (
                               <div className="space-y-2">
                                 <label
                                   htmlFor="department-select"
@@ -1723,6 +1834,31 @@ export const PrebookWizardPage: React.FC = () => {
                               </div>
                             )}
                           </div>
+
+                          {matchedStudent && (
+                            <div
+                              className="rounded-xl bg-white dark:bg-[#1A1538] border border-[#D97706]/35 px-4 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                              aria-live="polite"
+                            >
+                              <div className="space-y-0.5">
+                                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                  Student Name
+                                </span>
+                                <span className="block text-sm font-bold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                  {matchedStudent.name}
+                                </span>
+                              </div>
+                              <div className="space-y-0.5">
+                                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                                  Department
+                                </span>
+                                <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
+                                  {matchedStudent.departmentName ||
+                                    'Not assigned'}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </motion.div>
                       )}
                     </AnimatePresence>

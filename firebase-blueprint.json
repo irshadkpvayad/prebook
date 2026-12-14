@@ -242,6 +242,64 @@
       },
       "required": ["name", "nameMl", "campusIds", "active", "order", "createdAt", "updatedAt"]
     },
+    "Student": {
+      "title": "Student",
+      "description": "Student record belonging to a college/campus with enrollment number and department.",
+      "type": "object",
+      "properties": {
+        "campusId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "campusName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "enrollmentNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "enrollmentNumberNormalized": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "departmentId": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "departmentName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "campusId",
+        "campusName",
+        "name",
+        "enrollmentNumber",
+        "enrollmentNumberNormalized",
+        "departmentName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "SettingDocument": {
       "title": "SettingDocument",
       "description": "Publicly readable configuration documents for pricing, wizard content, payment details, and site chrome.",
@@ -347,6 +405,10 @@
     "/departments/{departmentId}": {
       "schema": { "$ref": "#/entities/Department" },
       "description": "Darul Huda student departments assigned to campuses and publicly readable when active."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Students assigned to specific colleges/campuses with enrollment number and department."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SettingDocument" },

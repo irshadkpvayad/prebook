@@ -134,6 +134,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'campusId', 'campusName', 'name', 'enrollmentNumber',
+          'enrollmentNumberNormalized', 'departmentId', 'departmentName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'campusId', 'campusName', 'name', 'enrollmentNumber',
+          'enrollmentNumberNormalized', 'departmentId', 'departmentName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.campusId is string && data.campusId.size() >= 1 && data.campusId.size() <= 128 &&
+        data.campusName is string && data.campusName.size() >= 1 && data.campusName.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.enrollmentNumber is string && data.enrollmentNumber.size() >= 1 && data.enrollmentNumber.size() <= 50 &&
+        data.enrollmentNumberNormalized is string && data.enrollmentNumberNormalized.size() >= 1 && data.enrollmentNumberNormalized.size() <= 50 &&
+        (data.departmentId == null || (data.departmentId is string && data.departmentId.size() <= 128)) &&
+        data.departmentName is string && data.departmentName.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidAdminUser(data, adminUid) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
@@ -372,6 +394,32 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameMl', 'campusIds', 'active', 'order', 'updatedAt']);
 
       allow delete: if isValidId(departmentId) && isAdmin();
+    }
+
+    // Students: public can get a specific student by exact deterministic campus+enrollment doc ID;
+    // listing and all CRUD are restricted to admins.
+    match /students/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(studentId) &&
+        isAdmin() &&
+        isValidStudent(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(studentId) &&
+        isAdmin() &&
+        isValidStudent(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'campusId', 'campusName', 'name', 'enrollmentNumber',
+          'enrollmentNumberNormalized', 'departmentId', 'departmentName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(studentId) && isAdmin();
     }
 
     // Atomic sequential booking counter, campus seed marker, & first-admin claim lock

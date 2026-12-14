@@ -98,6 +98,19 @@ export interface Department {
   updatedAt: Timestamp | Date | null;
 }
 
+export interface Student {
+  id: string;
+  campusId: string;
+  campusName: string;
+  name: string;
+  enrollmentNumber: string;
+  enrollmentNumberNormalized: string;
+  departmentId: string | null;
+  departmentName: string;
+  createdAt: Timestamp | Date | null;
+  updatedAt: Timestamp | Date | null;
+}
+
 export type FormFieldKey =
   | 'fullName'
   | 'place'
