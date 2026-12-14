@@ -50,7 +50,14 @@ import {
 
 const PAGE_SIZE = 30;
 
-const DEMO_PASTE_TEXT = [
+const DEMO_PASTE_TEXT_NO_DEPT = [
+  'Muhammed Ameen | DH2026001',
+  'Salmanul Farisi | DH2026002',
+  'Abdulla Hashim | DH2026003',
+  'Fathima Noura | DH2026004',
+].join('\n');
+
+const DEMO_PASTE_TEXT_WITH_DEPT = [
   'Muhammed Ameen | DH2026001 | Department of Quran & Hadith',
   'Salmanul Farisi | DH2026002 | Department of Fiqh & Usul al-Fiqh',
   'Abdulla Hashim | DH2026003 | Department of Aqidah & Philosophy',
@@ -123,8 +130,8 @@ export const StudentsPage: React.FC = () => {
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkTab, setBulkTab] = useState<'paste' | 'excel'>('paste');
   const [pasteText, setPasteText] = useState('');
-  const [pasteDefaultDeptChoice, setPasteDefaultDeptChoice] = useState('');
-  const [pasteCustomDept, setPasteCustomDept] = useState('');
+  const [bulkImportDeptChoice, setBulkImportDeptChoice] = useState('');
+  const [bulkImportCustomDept, setBulkImportCustomDept] = useState('');
   const [importDuplicateMode, setImportDuplicateMode] = useState<
     'skip' | 'update'
   >('skip');
@@ -454,7 +461,21 @@ export const StudentsPage: React.FC = () => {
     setEditingStudent(null);
     setNameInput('');
     setEnrollmentInput('');
-    if (campusDepartments.length > 0) {
+    const filteredDeptOpt =
+      departmentFilter !== 'all'
+        ? collegeDepartmentOptions.find((o) => o.key === departmentFilter)
+        : null;
+    const filteredDeptObj = filteredDeptOpt
+      ? departmentByNameMap.get(filteredDeptOpt.label.trim().toLowerCase())
+      : null;
+
+    if (filteredDeptObj) {
+      setDeptChoice(filteredDeptObj.id);
+      setCustomDeptInput('');
+    } else if (filteredDeptOpt && filteredDeptOpt.key !== '__unassigned__') {
+      setDeptChoice('__custom__');
+      setCustomDeptInput(filteredDeptOpt.label);
+    } else if (campusDepartments.length > 0) {
       setDeptChoice(campusDepartments[0].id);
       setCustomDeptInput('');
     } else if (departments.length > 0) {
@@ -644,36 +665,91 @@ export const StudentsPage: React.FC = () => {
     setExcelError('');
     setExcelRawRows([]);
     setImportDuplicateMode('skip');
-    if (campusDepartments.length > 0) {
-      setPasteDefaultDeptChoice(campusDepartments[0].id);
-      setPasteCustomDept('');
+
+    const filteredDeptOpt =
+      departmentFilter !== 'all'
+        ? collegeDepartmentOptions.find((o) => o.key === departmentFilter)
+        : null;
+    const filteredDeptObj = filteredDeptOpt
+      ? departmentByNameMap.get(filteredDeptOpt.label.trim().toLowerCase())
+      : null;
+
+    if (filteredDeptObj) {
+      setBulkImportDeptChoice(filteredDeptObj.id);
+      setBulkImportCustomDept('');
+    } else if (filteredDeptOpt && filteredDeptOpt.key !== '__unassigned__') {
+      setBulkImportDeptChoice('__custom__');
+      setBulkImportCustomDept(filteredDeptOpt.label);
+    } else if (campusDepartments.length > 0) {
+      setBulkImportDeptChoice(campusDepartments[0].id);
+      setBulkImportCustomDept('');
     } else {
-      setPasteDefaultDeptChoice('');
-      setPasteCustomDept('');
+      setBulkImportDeptChoice('');
+      setBulkImportCustomDept('');
     }
     setBulkModalOpen(true);
   };
 
+  const resolvedBulkImportDept = useMemo(() => {
+    if (bulkImportDeptChoice === '__custom__') {
+      const trimmed = bulkImportCustomDept.trim();
+      const matched = departmentByNameMap.get(trimmed.toLowerCase());
+      return {
+        departmentId: matched ? matched.id : null,
+        departmentName: matched ? matched.name : trimmed,
+      };
+    }
+    if (bulkImportDeptChoice) {
+      const dept = departmentByIdMap.get(bulkImportDeptChoice);
+      if (dept) {
+        return { departmentId: dept.id, departmentName: dept.name };
+      }
+    }
+    return { departmentId: null, departmentName: '' };
+  }, [
+    bulkImportDeptChoice,
+    bulkImportCustomDept,
+    departmentByIdMap,
+    departmentByNameMap,
+  ]);
+
   const handleDownloadDemoExcel = () => {
-    const rows = [
-      {
-        'Student Name': 'Muhammed Ameen',
-        'Enrollment Number': 'DH2026001',
-        Department: campusDepartments[0]?.name || 'Department of Quran & Hadith',
-      },
-      {
-        'Student Name': 'Salmanul Farisi',
-        'Enrollment Number': 'DH2026002',
-        Department:
-          campusDepartments[1]?.name || 'Department of Fiqh & Usul al-Fiqh',
-      },
-      {
-        'Student Name': 'Abdulla Hashim',
-        'Enrollment Number': 'DH2026003',
-        Department:
-          campusDepartments[0]?.name || 'Department of Quran & Hadith',
-      },
-    ];
+    const hasSelectedDept = Boolean(resolvedBulkImportDept.departmentName);
+    const rows = hasSelectedDept
+      ? [
+          {
+            'Student Name': 'Muhammed Ameen',
+            'Enrollment Number': 'DH2026001',
+          },
+          {
+            'Student Name': 'Salmanul Farisi',
+            'Enrollment Number': 'DH2026002',
+          },
+          {
+            'Student Name': 'Abdulla Hashim',
+            'Enrollment Number': 'DH2026003',
+          },
+        ]
+      : [
+          {
+            'Student Name': 'Muhammed Ameen',
+            'Enrollment Number': 'DH2026001',
+            Department:
+              campusDepartments[0]?.name || 'Department of Quran & Hadith',
+          },
+          {
+            'Student Name': 'Salmanul Farisi',
+            'Enrollment Number': 'DH2026002',
+            Department:
+              campusDepartments[1]?.name || 'Department of Fiqh & Usul al-Fiqh',
+          },
+          {
+            'Student Name': 'Abdulla Hashim',
+            'Enrollment Number': 'DH2026003',
+            Department:
+              campusDepartments[0]?.name || 'Department of Quran & Hadith',
+          },
+        ];
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Students');
@@ -681,10 +757,7 @@ export const StudentsPage: React.FC = () => {
   };
 
   const pastePreview = useMemo<PreviewStudentRow[]>(() => {
-    const defaultDept = resolveDepartmentChoice(
-      pasteDefaultDeptChoice,
-      pasteCustomDept
-    );
+    const defaultDept = resolvedBulkImportDept;
     const lines = pasteText.split(/\r?\n/);
     const seenInInput = new Set<string>();
     const rows: PreviewStudentRow[] = [];
@@ -815,12 +888,10 @@ export const StudentsPage: React.FC = () => {
     return rows;
   }, [
     pasteText,
-    pasteDefaultDeptChoice,
-    pasteCustomDept,
+    resolvedBulkImportDept,
     departmentByNameMap,
     existingEnrollmentMap,
     importDuplicateMode,
-    departmentByIdMap,
   ]);
 
   const handleExcelFile = async (file: File) => {
@@ -873,9 +944,9 @@ export const StudentsPage: React.FC = () => {
         (h) => h === 'department' || h === 'department name' || h === 'dept'
       );
 
-      if (nameColIdx === -1 || enrColIdx === -1 || deptColIdx === -1) {
+      if (nameColIdx === -1 || enrColIdx === -1) {
         setExcelError(
-          'Missing required columns: "Student Name", "Enrollment Number", and "Department". Download the demo Excel template to verify headers.'
+          'Missing required columns: "Student Name" and "Enrollment Number". Download the demo Excel template to verify headers.'
         );
         return;
       }
@@ -886,7 +957,8 @@ export const StudentsPage: React.FC = () => {
         if (!row) continue;
         const name = String(row[nameColIdx] ?? '').trim();
         const enrollmentNumber = String(row[enrColIdx] ?? '').trim();
-        const departmentName = String(row[deptColIdx] ?? '').trim();
+        const departmentName =
+          deptColIdx !== -1 ? String(row[deptColIdx] ?? '').trim() : '';
         if (!name && !enrollmentNumber && !departmentName) continue;
         parsed.push({
           rowNum: r + 1,
@@ -913,10 +985,22 @@ export const StudentsPage: React.FC = () => {
   const excelPreview = useMemo<PreviewStudentRow[]>(() => {
     const seen = new Set<string>();
     return excelRawRows.map((row) => {
+      const rawDept = row.departmentName.trim();
+      const resolvedDept = rawDept
+        ? (() => {
+            const matchedDept = departmentByNameMap.get(rawDept.toLowerCase());
+            return {
+              departmentId: matchedDept ? matchedDept.id : null,
+              departmentName: matchedDept ? matchedDept.name : rawDept,
+            };
+          })()
+        : resolvedBulkImportDept;
+
       if (!row.name) {
         return {
           ...row,
-          departmentId: null,
+          departmentId: resolvedDept.departmentId,
+          departmentName: resolvedDept.departmentName,
           status: 'invalid',
           reason: 'Student Name is empty',
         };
@@ -924,39 +1008,37 @@ export const StudentsPage: React.FC = () => {
       if (!row.enrollmentNumber) {
         return {
           ...row,
-          departmentId: null,
+          departmentId: resolvedDept.departmentId,
+          departmentName: resolvedDept.departmentName,
           status: 'invalid',
           reason: 'Enrollment Number is empty',
         };
       }
-      if (!row.departmentName) {
+      if (!resolvedDept.departmentName) {
         return {
           ...row,
           departmentId: null,
+          departmentName: '',
           status: 'invalid',
-          reason: 'Department is empty',
+          reason:
+            'Missing department (select a Department above or add a Department column in Excel)',
         };
       }
       if (
         row.name.length > 200 ||
         row.enrollmentNumber.length > 50 ||
-        row.departmentName.length > 200
+        resolvedDept.departmentName.length > 200
       ) {
         return {
           ...row,
-          departmentId: null,
+          departmentId: resolvedDept.departmentId,
+          departmentName: resolvedDept.departmentName,
           status: 'invalid',
           reason: 'Exceeds character length limit',
         };
       }
 
-      const matchedDept = departmentByNameMap.get(
-        row.departmentName.trim().toLowerCase()
-      );
-      const departmentId = matchedDept ? matchedDept.id : null;
-      const departmentName = matchedDept
-        ? matchedDept.name
-        : row.departmentName.trim();
+      const { departmentId, departmentName } = resolvedDept;
 
       const normEnr = normalizeEnrollmentNumber(row.enrollmentNumber);
       if (seen.has(normEnr)) {
@@ -1001,6 +1083,7 @@ export const StudentsPage: React.FC = () => {
     });
   }, [
     excelRawRows,
+    resolvedBulkImportDept,
     departmentByNameMap,
     existingEnrollmentMap,
     importDuplicateMode,
@@ -2067,74 +2150,112 @@ export const StudentsPage: React.FC = () => {
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5 flex-1 text-sm">
+              {/* Shared Department Selector for Bulk Import */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Select Department for Import
+                    </label>
+                    <select
+                      value={bulkImportDeptChoice}
+                      onChange={(e) => setBulkImportDeptChoice(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
+                    >
+                      <option value="">
+                        None — specify department in each row / Excel column
+                      </option>
+                      {campusDepartments.length > 0 && (
+                        <optgroup label={`Assigned to ${selectedCampus.name}`}>
+                          {campusDepartments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {otherDepartments.length > 0 && (
+                        <optgroup label="Other Departments">
+                          {otherDepartments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <option value="__custom__">
+                        Custom department name...
+                      </option>
+                    </select>
+                  </div>
+                  {bulkImportDeptChoice === '__custom__' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Custom Department Name
+                      </label>
+                      <input
+                        type="text"
+                        value={bulkImportCustomDept}
+                        onChange={(e) =>
+                          setBulkImportCustomDept(e.target.value)
+                        }
+                        placeholder="e.g. Department of Quran & Hadith"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {resolvedBulkImportDept.departmentName ? (
+                  <p className="text-xs text-[#0F766E] font-medium">
+                    Department{' '}
+                    <strong>{resolvedBulkImportDept.departmentName}</strong> is
+                    selected — no need to include department with each student.
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#64748B]">
+                    Select a department above to enter only Name and Enrollment
+                    Number, or include Department per student below.
+                  </p>
+                )}
+              </div>
+
               {bulkTab === 'paste' ? (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-[#64748B]">
                       Format one student per line:{' '}
                       <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800">
-                        Name | Enrollment Number | Department
+                        {resolvedBulkImportDept.departmentName
+                          ? 'Name | Enrollment Number'
+                          : 'Name | Enrollment Number | Department'}
                       </code>{' '}
                       (also supports Tab-copied Excel rows or commas).
                     </p>
                     <button
                       type="button"
-                      onClick={() => setPasteText(DEMO_PASTE_TEXT)}
+                      onClick={() =>
+                        setPasteText(
+                          resolvedBulkImportDept.departmentName
+                            ? DEMO_PASTE_TEXT_NO_DEPT
+                            : DEMO_PASTE_TEXT_WITH_DEPT
+                        )
+                      }
                       className="text-xs font-semibold text-[#0D9488] hover:underline"
                     >
                       Load Example Lines
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Default Department (used if a line omits department)
-                      </label>
-                      <select
-                        value={pasteDefaultDeptChoice}
-                        onChange={(e) =>
-                          setPasteDefaultDeptChoice(e.target.value)
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
-                      >
-                        <option value="">None (require in every line)</option>
-                        {campusDepartments.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name}
-                          </option>
-                        ))}
-                        {otherDepartments.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name}
-                          </option>
-                        ))}
-                        <option value="__custom__">
-                          Custom default department...
-                        </option>
-                      </select>
-                    </div>
-                    {pasteDefaultDeptChoice === '__custom__' && (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
-                          Custom Default Department Name
-                        </label>
-                        <input
-                          type="text"
-                          value={pasteCustomDept}
-                          onChange={(e) => setPasteCustomDept(e.target.value)}
-                          placeholder="e.g. Department of Quran & Hadith"
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-                        />
-                      </div>
-                    )}
-                  </div>
-
                   <textarea
                     rows={6}
                     value={pasteText}
                     onChange={(e) => setPasteText(e.target.value)}
-                    placeholder={DEMO_PASTE_TEXT}
+                    placeholder={
+                      resolvedBulkImportDept.departmentName
+                        ? DEMO_PASTE_TEXT_NO_DEPT
+                        : DEMO_PASTE_TEXT_WITH_DEPT
+                    }
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-[#0D9488]"
                   />
                 </div>
@@ -2142,9 +2263,20 @@ export const StudentsPage: React.FC = () => {
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-[#64748B]">
-                      Required columns: <strong>Student Name</strong>,{' '}
-                      <strong>Enrollment Number</strong>, and{' '}
-                      <strong>Department</strong>.
+                      {resolvedBulkImportDept.departmentName ? (
+                        <>
+                          Required columns: <strong>Student Name</strong> and{' '}
+                          <strong>Enrollment Number</strong> (Department{' '}
+                          <strong>{resolvedBulkImportDept.departmentName}</strong>{' '}
+                          applied automatically).
+                        </>
+                      ) : (
+                        <>
+                          Required columns: <strong>Student Name</strong>,{' '}
+                          <strong>Enrollment Number</strong>, and{' '}
+                          <strong>Department</strong>.
+                        </>
+                      )}
                     </p>
                     <button
                       type="button"
