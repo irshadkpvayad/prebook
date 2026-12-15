@@ -1,0 +1,1246 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertCircle,
+  Building2,
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  Download,
+  Hash,
+  Home,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  MessageCircle,
+  Minus,
+  Navigation,
+  PackageCheck,
+  Phone,
+  Plus,
+  Printer,
+  Truck,
+} from 'lucide-react';
+import { UpiQrCode } from '../../components/public/UpiQrCode';
+import { useSettings } from '../../context/SettingsContext';
+import { useToast } from '../../context/ToastContext';
+import { createBooking } from '../../services/bookingService';
+import { subscribeActiveCampuses } from '../../services/campusService';
+import { subscribeActiveDepartments } from '../../services/departmentService';
+import { lookupStudentAcrossCampuses } from '../../services/studentService';
+import type {
+  Campus,
+  DeliveryMethod,
+  Department,
+  PaymentMethod,
+  Student,
+} from '../../types';
+import {
+  lookupIndianPincode,
+  type PostOfficeInfo,
+} from '../../utils/pincodeLookup';
+import {
+  buildWhatsAppUrl,
+  downloadBookingReceiptPng,
+} from '../../utils/receiptGenerator';
+
+interface ConfirmedDhiuBooking {
+  bookingId: string;
+  studentName: string;
+  enrollmentNumber: string;
+  campusName: string;
+  departmentName: string;
+  phone: string;
+  deliveryMethod: DeliveryMethod;
+  paymentMethod: PaymentMethod;
+  copies: number;
+  pricePerCopy: number;
+  regularPrice: number;
+  deliveryCharge: number;
+  totalAmount: number;
+  pinCode: string;
+  district: string;
+  postOffice: string;
+  rms: string;
+  place: string;
+  address: string;
+  createdAtText: string;
+}
+
+export const DhiuPrebookPage: React.FC = () => {
+  const { pricing, content, payment, site } = useSettings();
+  const { showToast } = useToast();
+
+  // Campus & Department lists (used for multi-campus enrollment lookup priority)
+  const [activeCampuses, setActiveCampuses] = useState<Campus[]>([]);
+  const [activeDepartments, setActiveDepartments] = useState<Department[]>([]);
+
+  // Student lookup state
+  const [enrollmentNumber, setEnrollmentNumber] = useState('');
+  const [matchedStudents, setMatchedStudents] = useState<Student[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>('');
+  const [studentLoading, setStudentLoading] = useState(false);
+  const [studentNotFound, setStudentNotFound] = useState(false);
+  const lookupReqRef = useRef(0);
+
+  // Contact & Quantity
+  const [phone, setPhone] = useState('');
+  const [copies, setCopies] = useState(1);
+
+  // Pickup / Delivery ("postal" = By Post, "pickup" = By Hand)
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod | null>(
+    null
+  );
+
+  // Postal Address fields (only required when deliveryMethod === 'postal')
+  const [pinCode, setPinCode] = useState('');
+  const [pinLoading, setPinLoading] = useState(false);
+  const [pinError, setPinError] = useState('');
+  const [fetchedPostOffices, setFetchedPostOffices] = useState<
+    PostOfficeInfo[]
+  >([]);
+  const [manualPostOfficeMode, setManualPostOfficeMode] = useState(false);
+  const [district, setDistrict] = useState('');
+  const [postOffice, setPostOffice] = useState('');
+  const [rms, setRms] = useState('');
+  const [place, setPlace] = useState('');
+  const [address, setAddress] = useState('');
+  const lastAutoPlaceRef = useRef('');
+
+  // Payment Method ("online" = Pay Online, "offline" = Pay to Office)
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(
+    null
+  );
+  const [copiedUpi, setCopiedUpi] = useState(false);
+
+  // Submission & Confirmation
+  const [formTouched, setFormTouched] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmedBooking, setConfirmedBooking] =
+    useState<ConfirmedDhiuBooking | null>(null);
+
+  useEffect(() => {
+    const unsubCampuses = subscribeActiveCampuses(setActiveCampuses);
+    const unsubDepts = subscribeActiveDepartments(setActiveDepartments);
+    return () => {
+      unsubCampuses();
+      unsubDepts();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (copies > pricing.maxCopies) {
+      setCopies(pricing.maxCopies);
+    }
+  }, [pricing.maxCopies, copies]);
+
+  useEffect(() => {
+    if (deliveryMethod === 'postal' && !pricing.enablePostalDelivery) {
+      setDeliveryMethod(null);
+    }
+    if (deliveryMethod === 'pickup' && !pricing.enableDirectPickup) {
+      setDeliveryMethod(null);
+    }
+    if (paymentMethod === 'online' && !pricing.enableOnlinePayment) {
+      setPaymentMethod(null);
+    }
+    if (paymentMethod === 'offline' && !pricing.enableOfflinePayment) {
+      setPaymentMethod(null);
+    }
+  }, [pricing, deliveryMethod, paymentMethod]);
+
+  // Prioritize campuses with DHIU / DH PG naming or assigned departments
+  const prioritizedCampusIds = useMemo(() => {
+    const deptCampusSet = new Set<string>();
+    for (const d of activeDepartments) {
+      for (const cid of d.campusIds) deptCampusSet.add(cid);
+    }
+    const sorted = [...activeCampuses].sort((a, b) => {
+      const aDhiu = /\b(dhiu|dh\s*pg|darul\s*huda|pg\s*campus|main)\b/i.test(
+        a.name
+      )
+        ? 0
+        : 1;
+      const bDhiu = /\b(dhiu|dh\s*pg|darul\s*huda|pg\s*campus|main)\b/i.test(
+        b.name
+      )
+        ? 0
+        : 1;
+      if (aDhiu !== bDhiu) return aDhiu - bDhiu;
+      const aDept = deptCampusSet.has(a.id) ? 0 : 1;
+      const bDept = deptCampusSet.has(b.id) ? 0 : 1;
+      if (aDept !== bDept) return aDept - bDept;
+      return (a.order ?? 0) - (b.order ?? 0);
+    });
+    return sorted.map((c) => c.id);
+  }, [activeCampuses, activeDepartments]);
+
+  // Debounced student lookup on enrollment number change
+  useEffect(() => {
+    const trimmed = enrollmentNumber.trim();
+    if (!trimmed || prioritizedCampusIds.length === 0) {
+      lookupReqRef.current += 1;
+      setMatchedStudents([]);
+      setSelectedMatchId('');
+      setStudentLoading(false);
+      setStudentNotFound(false);
+      return;
+    }
+
+    const reqId = ++lookupReqRef.current;
+    setStudentLoading(true);
+    setStudentNotFound(false);
+    let cancelled = false;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const matches = await lookupStudentAcrossCampuses(
+          prioritizedCampusIds,
+          trimmed
+        );
+        if (cancelled || reqId !== lookupReqRef.current) return;
+        setMatchedStudents(matches);
+        setSelectedMatchId(matches[0]?.id || '');
+        setStudentNotFound(matches.length === 0);
+      } catch (err) {
+        if (!cancelled && reqId === lookupReqRef.current) {
+          console.error('Student lookup failed:', err);
+          setMatchedStudents([]);
+          setSelectedMatchId('');
+          setStudentNotFound(true);
+        }
+      } finally {
+        if (!cancelled && reqId === lookupReqRef.current) {
+          setStudentLoading(false);
+        }
+      }
+    }, 240);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [enrollmentNumber, prioritizedCampusIds]);
+
+  const matchedStudent = useMemo(
+    () =>
+      matchedStudents.find((s) => s.id === selectedMatchId) ||
+      matchedStudents[0] ||
+      null,
+    [matchedStudents, selectedMatchId]
+  );
+
+  // Automatic PIN Code Lookup when 6 digits are entered
+  useEffect(() => {
+    const cleanPin = pinCode.replace(/\D/g, '');
+    if (deliveryMethod !== 'postal') {
+      setPinLoading(false);
+      setPinError('');
+      return;
+    }
+    if (cleanPin.length < 6) {
+      setPinLoading(false);
+      setPinError('');
+      setFetchedPostOffices([]);
+      setManualPostOfficeMode(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setPinLoading(true);
+    setPinError('');
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await lookupIndianPincode(cleanPin, controller.signal);
+        if (cancelled) return;
+        if (!res.found) {
+          setFetchedPostOffices([]);
+          setManualPostOfficeMode(false);
+          setPinError(res.message || 'No post office found for this pincode');
+        } else {
+          setPinError('');
+          setFetchedPostOffices(res.postOffices);
+          setManualPostOfficeMode(false);
+          setDistrict(res.district);
+          setPostOffice(res.postOffices[0]?.name || '');
+          setRms(res.rms);
+          if (!place.trim() || place.trim() === lastAutoPlaceRef.current) {
+            setPlace(res.place);
+            lastAutoPlaceRef.current = res.place;
+          }
+        }
+      } catch (err) {
+        if (!cancelled && (err as Error).name !== 'AbortError') {
+          setFetchedPostOffices([]);
+          setPinError('Could not fetch pincode details. Please fill manually.');
+        }
+      } finally {
+        if (!cancelled) setPinLoading(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+    // Intentionally omit `place` so typing into place does not re-trigger PIN fetch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinCode, deliveryMethod]);
+
+  const handleSelectPostOffice = (poName: string) => {
+    if (poName === '__manual__') {
+      setManualPostOfficeMode(true);
+      setPostOffice('');
+      return;
+    }
+    setManualPostOfficeMode(false);
+    setPostOffice(poName);
+    const info = fetchedPostOffices.find((p) => p.name === poName);
+    if (info) {
+      if (info.district) setDistrict(info.district);
+      const nextRms =
+        (info.division && info.division.toUpperCase() !== 'NA'
+          ? info.division
+          : '') ||
+        (info.region && info.region.toUpperCase() !== 'NA'
+          ? info.region
+          : '') ||
+        (info.block && info.block.toUpperCase() !== 'NA' ? info.block : '');
+      if (nextRms) setRms(nextRms);
+      const nextPlace =
+        (info.block && info.block.toUpperCase() !== 'NA' ? info.block : '') ||
+        info.name;
+      if (!place.trim() || place.trim() === lastAutoPlaceRef.current) {
+        setPlace(nextPlace);
+        lastAutoPlaceRef.current = nextPlace;
+      }
+    }
+  };
+
+  // Calculations
+  const unitPrice = pricing.prebookPrice;
+  const regularUnitPrice = pricing.regularPrice;
+  const deliveryCharge =
+    deliveryMethod === 'postal' ? pricing.postalCharge : 0;
+  const subtotal = copies * unitPrice;
+  const totalPayable = subtotal + deliveryCharge;
+
+  // Field Validations
+  const phoneDigits = phone.replace(/\D/g, '');
+  const phoneValid =
+    /^[6-9]\d{9}$/.test(phoneDigits) || /^\d{10}$/.test(phoneDigits);
+  const cleanPin = pinCode.replace(/\D/g, '');
+  const pinValid = /^\d{6}$/.test(cleanPin);
+
+  const validationError = useMemo(() => {
+    if (!matchedStudent) {
+      return 'Enter a valid enrollment number to verify your student record.';
+    }
+    if (!phoneValid) {
+      return 'Enter a valid 10-digit mobile number.';
+    }
+    if (!deliveryMethod) {
+      return 'Please select pickup method (By Post or By Hand).';
+    }
+    if (deliveryMethod === 'postal') {
+      if (!pinValid) return 'Enter a valid 6-digit PIN code.';
+      if (!district.trim()) return 'District is required for postal delivery.';
+      if (!postOffice.trim())
+        return 'Post office (P.O) is required for postal delivery.';
+      if (!address.trim())
+        return 'Delivery address (house/street) is required for postal delivery.';
+    }
+    if (!paymentMethod) {
+      return 'Please select a payment method (Pay Online or Pay to Office).';
+    }
+    return null;
+  }, [
+    matchedStudent,
+    phoneValid,
+    deliveryMethod,
+    pinValid,
+    district,
+    postOffice,
+    address,
+    paymentMethod,
+  ]);
+
+  const handleCopyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(payment.upiId);
+      setCopiedUpi(true);
+      showToast('UPI ID copied to clipboard', 'success');
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      showToast('Please copy the UPI ID manually', 'info');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormTouched(true);
+    if (validationError || !matchedStudent || !deliveryMethod || !paymentMethod) {
+      showToast(validationError || 'Please complete all required fields.', 'error');
+      return;
+    }
+
+    const isPostal = deliveryMethod === 'postal';
+    const resolvedPlace = isPostal
+      ? (place.trim() || district.trim() || postOffice.trim() || '-').slice(
+          0,
+          120
+        )
+      : (matchedStudent.campusName || '-').slice(0, 120);
+
+    const addressParts = isPostal
+      ? [
+          address.trim(),
+          rms.trim() ? `RMS: ${rms.trim()}` : '',
+          district.trim() ? `District: ${district.trim()}` : '',
+        ].filter(Boolean)
+      : ['By Hand Pickup'];
+
+    const resolvedAddress = addressParts.join(', ').slice(0, 500);
+    const resolvedPostOffice = isPostal
+      ? postOffice.trim().slice(0, 120)
+      : '-';
+    const resolvedPin = isPostal ? cleanPin : '000000';
+    const resolvedPhone = phoneDigits.slice(-10);
+
+    setSubmitting(true);
+    try {
+      const result = await createBooking(
+        {
+          fullName: matchedStudent.name,
+          place: resolvedPlace,
+          phone: resolvedPhone,
+          phone2: '',
+          address: resolvedAddress,
+          postOffice: resolvedPostOffice,
+          pinCode: resolvedPin,
+          copies,
+          pricePerCopy: unitPrice,
+          regularPrice: regularUnitPrice,
+          deliveryMethod,
+          deliveryCharge,
+          paymentMethod,
+          totalAmount: totalPayable,
+          isDarulHudaStudent: true,
+          campusId: matchedStudent.campusId,
+          campusName: matchedStudent.campusName,
+          admissionNumber: matchedStudent.enrollmentNumber,
+          departmentId: matchedStudent.departmentId,
+          departmentName: matchedStudent.departmentName,
+          classId: null,
+          className: null,
+        },
+        true
+      );
+
+      setConfirmedBooking({
+        bookingId: result.bookingId,
+        studentName: matchedStudent.name,
+        enrollmentNumber: matchedStudent.enrollmentNumber,
+        campusName: matchedStudent.campusName,
+        departmentName: matchedStudent.departmentName,
+        phone: resolvedPhone,
+        deliveryMethod,
+        paymentMethod,
+        copies,
+        pricePerCopy: unitPrice,
+        regularPrice: regularUnitPrice,
+        deliveryCharge,
+        totalAmount: totalPayable,
+        pinCode: resolvedPin,
+        district: district.trim(),
+        postOffice: resolvedPostOffice,
+        rms: rms.trim(),
+        place: resolvedPlace,
+        address: resolvedAddress,
+        createdAtText: new Intl.DateTimeFormat('en-IN', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(new Date()),
+      });
+      showToast(`Booking ${result.bookingId} confirmed!`, 'success');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      console.error(err);
+      showToast(
+        'Could not save your booking. Please check your connection and try again.',
+        'error'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReset = () => {
+    setConfirmedBooking(null);
+    setEnrollmentNumber('');
+    setMatchedStudents([]);
+    setSelectedMatchId('');
+    setStudentNotFound(false);
+    setPhone('');
+    setCopies(1);
+    setDeliveryMethod(null);
+    setPinCode('');
+    setPinError('');
+    setFetchedPostOffices([]);
+    setManualPostOfficeMode(false);
+    setDistrict('');
+    setPostOffice('');
+    setRms('');
+    setPlace('');
+    setAddress('');
+    lastAutoPlaceRef.current = '';
+    setPaymentMethod(null);
+    setFormTouched(false);
+  };
+
+  if (!pricing.prebookingOpen && !confirmedBooking) {
+    return (
+      <div className="flex-1 flex items-center justify-center px-4 py-12">
+        <div className="max-w-lg w-full rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center mx-auto text-amber-600 dark:text-amber-400">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-[#0F172A] dark:text-[#F5F3FF]">
+            {content.wizardTitle}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
+            {pricing.closedMessage}
+          </p>
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#EF4444] hover:underline"
+          >
+            <Home className="w-4 h-4" />
+            <span>Return to Main Pre-booking</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (confirmedBooking) {
+    const waUrl = buildWhatsAppUrl(payment, {
+      bookingId: confirmedBooking.bookingId,
+      fullName: confirmedBooking.studentName,
+      copies: confirmedBooking.copies,
+      amount: confirmedBooking.totalAmount,
+    });
+
+    return (
+      <div className="flex-1 py-8 sm:py-12 px-4">
+        <div className="max-w-xl mx-auto rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm overflow-hidden">
+          <div className="h-1.5 bg-[#EF4444]" />
+          <div className="p-6 sm:p-8 space-y-6">
+            <div className="text-center space-y-2.5">
+              <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+              <h1 className="text-2xl font-bold text-[#0F172A] dark:text-[#F5F3FF]">
+                Booking Confirmed
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
+                Your DHIU student pre-booking has been recorded.
+              </p>
+              <div className="inline-flex flex-col items-center px-5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756]">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-[#B7B2D9]">
+                  Booking Reference ID
+                </span>
+                <span className="text-xl font-bold font-mono text-[#0F172A] dark:text-[#F5F3FF] tabular-nums mt-0.5">
+                  {confirmedBooking.bookingId}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24]/70 border border-slate-200 dark:border-[#2E2756] p-4 space-y-2.5 text-sm">
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">Name</span>
+                <span className="font-semibold text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                  {confirmedBooking.studentName}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Enrollment No.
+                </span>
+                <span className="font-mono font-semibold text-[#0F172A] dark:text-[#F5F3FF] tabular-nums text-right">
+                  {confirmedBooking.enrollmentNumber}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Department
+                </span>
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                  {confirmedBooking.departmentName || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Phone
+                </span>
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] tabular-nums text-right">
+                  {confirmedBooking.phone}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Delivery
+                </span>
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                  {confirmedBooking.deliveryMethod === 'postal'
+                    ? 'By Post'
+                    : 'By Hand'}
+                </span>
+              </div>
+              {confirmedBooking.deliveryMethod === 'postal' && (
+                <div className="flex justify-between gap-4">
+                  <span className="text-slate-500 dark:text-[#B7B2D9]">
+                    Address
+                  </span>
+                  <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                    {confirmedBooking.address}, {confirmedBooking.postOffice} (
+                    {confirmedBooking.pinCode})
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Payment
+                </span>
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                  {confirmedBooking.paymentMethod === 'online'
+                    ? 'Pay Online (UPI)'
+                    : 'Pay to Office'}
+                </span>
+              </div>
+              <div className="pt-2.5 border-t border-slate-200 dark:border-[#2E2756] flex items-center justify-between font-bold text-[#0F172A] dark:text-[#F5F3FF] tabular-nums">
+                <span>Total Amount ({confirmedBooking.copies} copies)</span>
+                <span className="text-lg text-[#EF4444]">
+                  Rs {confirmedBooking.totalAmount}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {confirmedBooking.paymentMethod === 'online' && (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-semibold text-sm transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{content.buttonLabels.shareScreenshot}</span>
+                </a>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadBookingReceiptPng({
+                      bookingId: confirmedBooking.bookingId,
+                      fullName: confirmedBooking.studentName,
+                      place: confirmedBooking.place,
+                      phone: confirmedBooking.phone,
+                      address: confirmedBooking.address,
+                      postOffice: confirmedBooking.postOffice,
+                      pinCode: confirmedBooking.pinCode,
+                      copies: confirmedBooking.copies,
+                      pricePerCopy: confirmedBooking.pricePerCopy,
+                      regularPrice: confirmedBooking.regularPrice,
+                      deliveryMethod: confirmedBooking.deliveryMethod,
+                      deliveryCharge: confirmedBooking.deliveryCharge,
+                      paymentMethod: confirmedBooking.paymentMethod,
+                      totalAmount: confirmedBooking.totalAmount,
+                      isDarulHudaStudent: true,
+                      campusName: confirmedBooking.campusName,
+                      admissionNumber: confirmedBooking.enrollmentNumber,
+                      departmentName: confirmedBooking.departmentName,
+                      hasDepartments: true,
+                      createdAtText: confirmedBooking.createdAtText,
+                      brandName: site.brandName,
+                      contactAddress: site.contactAddress,
+                    })
+                  }
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Receipt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2E2756] bg-white dark:bg-[#0F0B24] text-[#0F172A] dark:text-[#F5F3FF] hover:border-slate-300 font-medium text-sm transition-colors no-print"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 dark:border-[#2E2756] flex items-center justify-between text-xs no-print">
+              <Link
+                to="/"
+                className="text-slate-500 dark:text-[#B7B2D9] hover:text-[#0F172A] dark:hover:text-white"
+              >
+                Standard Pre-booking
+              </Link>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="font-semibold text-[#EF4444] hover:underline"
+              >
+                Book another copy
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 py-6 sm:py-10 px-4">
+      <div className="max-w-xl mx-auto rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm overflow-hidden">
+        {/* Clean Header */}
+        <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-[#2E2756] flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#111827] dark:text-[#F5F3FF]">
+              {content.wizardTitle} — DHIU
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-[#B7B2D9] mt-0.5 tabular-nums">
+              Student pre-booking · Rs {unitPrice} per copy
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-5" noValidate>
+          {/* 1. Enrollment Number */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="dhiu-enrollment"
+              className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+            >
+              Enrollment Number
+            </label>
+            <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+              <Hash className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                id="dhiu-enrollment"
+                type="text"
+                maxLength={50}
+                value={enrollmentNumber}
+                onChange={(e) => setEnrollmentNumber(e.target.value)}
+                placeholder="Enter your enrollment number"
+                className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums"
+              />
+              {studentLoading && (
+                <Loader2 className="w-4 h-4 animate-spin text-[#EF4444] shrink-0" />
+              )}
+            </div>
+
+            {studentNotFound && !studentLoading && enrollmentNumber.trim() && (
+              <p className="text-xs text-[#DC2626] dark:text-red-400">
+                No student found for this enrollment number
+              </p>
+            )}
+          </div>
+
+          {/* Multiple campus match disambiguation if ever needed */}
+          {matchedStudents.length > 1 && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="dhiu-campus-match"
+                className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+              >
+                Select Campus
+              </label>
+              <select
+                id="dhiu-campus-match"
+                value={selectedMatchId}
+                onChange={(e) => setSelectedMatchId(e.target.value)}
+                className="w-full h-12 px-3.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus:border-[#EF4444] text-sm text-[#111827] dark:text-[#F5F3FF] focus:outline-none"
+              >
+                {matchedStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.campusName} — {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Auto Name & Department as Read-Only Labels */}
+          {matchedStudent && (
+            <div
+              className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-4 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
+              aria-live="polite"
+            >
+              <div className="space-y-0.5">
+                <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
+                  Student Name
+                </span>
+                <span className="block text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
+                  {matchedStudent.name}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
+                  Department
+                </span>
+                <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
+                  {matchedStudent.departmentName || 'Not assigned'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* 2. Phone & Copies */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2 space-y-1.5">
+              <label
+                htmlFor="dhiu-phone"
+                className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+              >
+                Phone
+              </label>
+              <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                <Phone className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  id="dhiu-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                />
+              </div>
+              {formTouched && !phoneValid && (
+                <p className="text-xs text-[#DC2626] dark:text-red-400">
+                  Enter a valid 10-digit mobile number
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
+                Copies
+              </span>
+              <div className="flex items-center justify-between px-2 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24]">
+                <button
+                  type="button"
+                  aria-label="Decrease copies"
+                  onClick={() => setCopies((c) => Math.max(1, c - 1))}
+                  disabled={copies <= 1}
+                  className="w-9 h-9 rounded-lg bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] flex items-center justify-center text-[#111827] dark:text-[#F5F3FF] disabled:opacity-40"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-sm font-bold text-[#111827] dark:text-[#F5F3FF] tabular-nums">
+                  {copies}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase copies"
+                  onClick={() =>
+                    setCopies((c) => Math.min(pricing.maxCopies, c + 1))
+                  }
+                  disabled={copies >= pricing.maxCopies}
+                  className="w-9 h-9 rounded-lg bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] flex items-center justify-center text-[#111827] dark:text-[#F5F3FF] disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Pickup / Delivery Option (By Post / By Hand) */}
+          <div className="space-y-2">
+            <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
+              Pickup Method
+            </span>
+            <div className="grid grid-cols-2 gap-3">
+              {pricing.enablePostalDelivery && (
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMethod('postal')}
+                  className={`min-h-[68px] rounded-xl p-3 border text-center flex flex-col items-center justify-center gap-1 transition-all ${
+                    deliveryMethod === 'postal'
+                      ? 'border-[#EF4444] bg-red-50/70 dark:bg-red-500/15 text-[#DC2626] dark:text-red-400'
+                      : 'border-slate-200 dark:border-[#2E2756] bg-white dark:bg-[#0F0B24] text-slate-600 dark:text-[#B7B2D9] hover:border-slate-300'
+                  }`}
+                >
+                  <Truck className="w-5 h-5" />
+                  <span className="text-sm font-semibold">By Post</span>
+                  {pricing.postalCharge > 0 && (
+                    <span className="text-[11px] opacity-80 tabular-nums">
+                      +Rs {pricing.postalCharge} postal charge
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {pricing.enableDirectPickup && (
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMethod('pickup')}
+                  className={`min-h-[68px] rounded-xl p-3 border text-center flex flex-col items-center justify-center gap-1 transition-all ${
+                    deliveryMethod === 'pickup'
+                      ? 'border-[#EF4444] bg-red-50/70 dark:bg-red-500/15 text-[#DC2626] dark:text-red-400'
+                      : 'border-slate-200 dark:border-[#2E2756] bg-white dark:bg-[#0F0B24] text-slate-600 dark:text-[#B7B2D9] hover:border-slate-300'
+                  }`}
+                >
+                  <PackageCheck className="w-5 h-5" />
+                  <span className="text-sm font-semibold">By Hand</span>
+                  <span className="text-[11px] opacity-80">
+                    Direct pickup · Free
+                  </span>
+                </button>
+              )}
+            </div>
+            {formTouched && !deliveryMethod && (
+              <p className="text-xs text-[#DC2626] dark:text-red-400">
+                Please select By Post or By Hand
+              </p>
+            )}
+          </div>
+
+          {/* 4. Address Fields (Only when By Post is selected) */}
+          {deliveryMethod === 'postal' && (
+            <div className="space-y-4 pt-2 border-t border-slate-100 dark:border-[#2E2756]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* PIN */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dhiu-pin"
+                    className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                  >
+                    PIN
+                  </label>
+                  <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                    <Hash className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      id="dhiu-pin"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pinCode}
+                      onChange={(e) =>
+                        setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder="6-digit PIN"
+                      className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                    />
+                    {pinLoading && (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#EF4444] shrink-0" />
+                    )}
+                  </div>
+                  {pinError && (
+                    <p className="text-xs text-slate-500 dark:text-[#B7B2D9]">
+                      {pinError}
+                    </p>
+                  )}
+                  {formTouched && !pinValid && !pinError && (
+                    <p className="text-xs text-[#DC2626] dark:text-red-400">
+                      Enter a valid 6-digit PIN code
+                    </p>
+                  )}
+                </div>
+
+                {/* District */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dhiu-district"
+                    className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                  >
+                    District
+                  </label>
+                  <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                    <MapIcon className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      id="dhiu-district"
+                      type="text"
+                      maxLength={100}
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      placeholder="District"
+                      className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* P.O */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dhiu-po"
+                    className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                  >
+                    P.O
+                  </label>
+                  {fetchedPostOffices.length > 1 && !manualPostOfficeMode ? (
+                    <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                      <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                      <select
+                        id="dhiu-po"
+                        value={postOffice}
+                        onChange={(e) => handleSelectPostOffice(e.target.value)}
+                        className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] focus:outline-none"
+                      >
+                        {fetchedPostOffices.map((po) => (
+                          <option key={po.name} value={po.name}>
+                            {po.name}
+                          </option>
+                        ))}
+                        <option value="__manual__">
+                          Other (enter manually)...
+                        </option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                      <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                      <input
+                        id="dhiu-po"
+                        type="text"
+                        maxLength={120}
+                        value={postOffice}
+                        onChange={(e) => setPostOffice(e.target.value)}
+                        placeholder="Post office"
+                        className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* RMS */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dhiu-rms"
+                    className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                  >
+                    RMS
+                  </label>
+                  <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                    <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      id="dhiu-rms"
+                      type="text"
+                      maxLength={100}
+                      value={rms}
+                      onChange={(e) => setRms(e.target.value)}
+                      placeholder="RMS"
+                      className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Place */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="dhiu-place"
+                  className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                >
+                  Place
+                </label>
+                <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                  <Navigation className="w-4 h-4 text-slate-400 shrink-0" />
+                  <input
+                    id="dhiu-place"
+                    type="text"
+                    maxLength={120}
+                    value={place}
+                    onChange={(e) => setPlace(e.target.value)}
+                    placeholder="Town / Place"
+                    className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Delivery Address */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="dhiu-address"
+                  className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                >
+                  Address
+                </label>
+                <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+                  <Home className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <textarea
+                    id="dhiu-address"
+                    rows={2}
+                    maxLength={350}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="House name, street, landmark"
+                    className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none resize-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. Payment Method (Pay Online / Pay to Office) */}
+          <div className="space-y-2">
+            <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
+              Payment Method
+            </span>
+            <div className="grid grid-cols-2 gap-3">
+              {pricing.enableOnlinePayment && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('online')}
+                  className={`min-h-[76px] rounded-xl p-3.5 border text-center flex flex-col items-center justify-center gap-1.5 transition-all ${
+                    paymentMethod === 'online'
+                      ? 'border-[#EF4444] bg-red-50/70 dark:bg-red-500/15 text-[#DC2626] dark:text-red-400'
+                      : 'border-slate-200 dark:border-[#2E2756] bg-white dark:bg-[#0F0B24] text-slate-600 dark:text-[#B7B2D9] hover:border-slate-300'
+                  }`}
+                >
+                  <CreditCard className="w-5 h-5" />
+                  <span className="text-sm font-semibold">Pay Online</span>
+                </button>
+              )}
+
+              {pricing.enableOfflinePayment && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('offline')}
+                  className={`min-h-[76px] rounded-xl p-3.5 border text-center flex flex-col items-center justify-center gap-1.5 transition-all ${
+                    paymentMethod === 'offline'
+                      ? 'border-[#EF4444] bg-red-50/70 dark:bg-red-500/15 text-[#DC2626] dark:text-red-400'
+                      : 'border-slate-200 dark:border-[#2E2756] bg-white dark:bg-[#0F0B24] text-slate-600 dark:text-[#B7B2D9] hover:border-slate-300'
+                  }`}
+                >
+                  <Home className="w-5 h-5" />
+                  <span className="text-sm font-semibold">Pay to Office</span>
+                </button>
+              )}
+            </div>
+            {formTouched && !paymentMethod && (
+              <p className="text-xs text-[#DC2626] dark:text-red-400">
+                Please select a payment method
+              </p>
+            )}
+          </div>
+
+          {/* Inline UPI QR Panel when Pay Online is selected */}
+          {paymentMethod === 'online' && (
+            <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] p-5 text-center space-y-4">
+              <div>
+                <div className="text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
+                  Scan to Pay · Rs {totalPayable}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-[#B7B2D9] mt-0.5">
+                  Pay using Google Pay, PhonePe, or any UPI app, then confirm
+                  below.
+                </p>
+              </div>
+
+              <UpiQrCode
+                qrImageUrl={payment.qrImageUrl}
+                upiId={payment.upiId}
+                amount={totalPayable}
+              />
+
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] text-xs">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  UPI ID:
+                </span>
+                <span className="font-mono font-semibold text-[#111827] dark:text-[#F5F3FF]">
+                  {payment.upiId}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyUpi}
+                  aria-label="Copy UPI ID"
+                  className="p-1 text-[#EF4444] hover:opacity-80"
+                >
+                  {copiedUpi ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {content.importantNotice && (
+                <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
+                  {content.importantNotice}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Amount Breakdown */}
+          <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-4 py-3 space-y-1.5 text-xs sm:text-sm tabular-nums">
+            <div className="flex justify-between text-slate-600 dark:text-[#B7B2D9]">
+              <span>
+                Copies ({copies} × Rs {unitPrice})
+              </span>
+              <span className="font-medium text-[#111827] dark:text-[#F5F3FF]">
+                Rs {subtotal}
+              </span>
+            </div>
+            {deliveryMethod === 'postal' && (
+              <div className="flex justify-between text-slate-600 dark:text-[#B7B2D9]">
+                <span>Postal Charge</span>
+                <span className="font-medium text-[#111827] dark:text-[#F5F3FF]">
+                  Rs {deliveryCharge}
+                </span>
+              </div>
+            )}
+            <div className="pt-1.5 border-t border-slate-200 dark:border-[#2E2756] flex justify-between font-bold text-[#111827] dark:text-[#F5F3FF]">
+              <span>Total Payable</span>
+              <span className="text-base text-[#EF4444]">Rs {totalPayable}</span>
+            </div>
+          </div>
+
+          {formTouched && validationError && (
+            <p className="text-xs text-[#DC2626] dark:text-red-400 font-medium text-center">
+              {validationError}
+            </p>
+          )}
+
+          {/* Submit Button */}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full h-12 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-60 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 shadow-xs"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Submitting...</span>
+              </>
+            ) : (
+              <span>Confirm Pre-booking · Rs {totalPayable}</span>
+            )}
+          </button>
+
+          <div className="text-center text-xs text-slate-500 dark:text-[#B7B2D9] pt-1">
+            Not using enrollment auto-fill?{' '}
+            <Link
+              to="/"
+              className="font-semibold text-[#EF4444] hover:underline"
+            >
+              Open Standard Form
+            </Link>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

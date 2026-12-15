@@ -19,6 +19,7 @@ import { PricingSettingsPage } from './pages/admin/PricingSettingsPage';
 import { SiteContentPage } from './pages/admin/SiteContentPage';
 import { StepContentPage } from './pages/admin/StepContentPage';
 import { StudentsPage } from './pages/admin/StudentsPage';
+import { DhiuPrebookPage } from './pages/public/DhiuPrebookPage';
 import { HomePage } from './pages/public/HomePage';
 import { NotFoundPage } from './pages/public/NotFoundPage';
 import { PrebookWizardPage } from './pages/public/PrebookWizardPage';
@@ -37,6 +38,7 @@ export default function App() {
               {/* Public Routes */}
               <Route element={<PublicLayout />}>
                 <Route path="/" element={<PrebookWizardPage />} />
+                <Route path="/dhiu" element={<DhiuPrebookPage />} />
                 <Route path="/home" element={<HomePage />} />
                 <Route path="/prebook" element={<Navigate to="/" replace />} />
                 <Route path="/prebook/*" element={<Navigate to="/" replace />} />

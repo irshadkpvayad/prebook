@@ -170,15 +170,7 @@ export const PublicFooter: React.FC = () => {
 
         {/* Bottom Bar */}
         <div className="mt-10 pt-6 border-t border-[#EADFC8] dark:border-[#2E2756] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-          <div className="flex items-center gap-4">
-            <span>{site.copyrightText}</span>
-            <Link
-              to="/admin"
-              className="opacity-75 hover:opacity-100 hover:text-[var(--pub-accent)] transition-colors"
-            >
-              Admin
-            </Link>
-          </div>
+          <span>{site.copyrightText}</span>
         </div>
       </div>
     </footer>

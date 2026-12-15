@@ -77,6 +77,33 @@ export async function lookupStudentByEnrollment(
   }
 }
 
+export async function lookupStudentAcrossCampuses(
+  campusIds: string[],
+  enrollmentNumber: string
+): Promise<Student[]> {
+  const normEnr = normalizeEnrollmentNumber(enrollmentNumber);
+  const uniqueIds = Array.from(
+    new Set(campusIds.map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  if (!normEnr || uniqueIds.length === 0) return [];
+
+  const CHUNK_SIZE = 5;
+  const matches: Student[] = [];
+  for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+    const results = await Promise.all(
+      chunk.map((cid) => lookupStudentByEnrollment(cid, normEnr))
+    );
+    for (const student of results) {
+      if (student) matches.push(student);
+    }
+    if (matches.length > 0) {
+      break;
+    }
+  }
+  return matches;
+}
+
 export function subscribeAllStudents(
   onData: (students: Student[]) => void
 ): Unsubscribe {
