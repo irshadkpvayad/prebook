@@ -20,6 +20,20 @@ import type { Campus } from '../types';
 
 const BATCH_LIMIT = 450;
 
+export function isDhPgCampusName(name: string): boolean {
+  const norm = String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  return (
+    norm === 'dh pg campus' ||
+    norm === 'dh pg' ||
+    norm.includes('dh pg campus') ||
+    norm.includes('darul huda pg campus') ||
+    norm.includes('dhiu pg campus')
+  );
+}
+
 function sortCampuses(items: Campus[]): Campus[] {
   return [...items].sort((a, b) => {
     const orderDiff = (a.order ?? 0) - (b.order ?? 0);

@@ -26,13 +26,14 @@ import { UpiQrCode } from '../../components/public/UpiQrCode';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { createBooking } from '../../services/bookingService';
-import { subscribeActiveCampuses } from '../../services/campusService';
-import { subscribeActiveDepartments } from '../../services/departmentService';
-import { lookupStudentAcrossCampuses } from '../../services/studentService';
+import {
+  isDhPgCampusName,
+  subscribeActiveCampuses,
+} from '../../services/campusService';
+import { lookupStudentByEnrollment } from '../../services/studentService';
 import type {
   Campus,
   DeliveryMethod,
-  Department,
   PaymentMethod,
   Student,
 } from '../../types';
@@ -72,14 +73,13 @@ export const DhiuPrebookPage: React.FC = () => {
   const { pricing, content, payment, site } = useSettings();
   const { showToast } = useToast();
 
-  // Campus & Department lists (used for multi-campus enrollment lookup priority)
+  // Active campuses (used to resolve DH PG Campus)
   const [activeCampuses, setActiveCampuses] = useState<Campus[]>([]);
-  const [activeDepartments, setActiveDepartments] = useState<Department[]>([]);
+  const [campusesLoading, setCampusesLoading] = useState(true);
 
-  // Student lookup state
+  // Student lookup state (scoped to DH PG Campus)
   const [enrollmentNumber, setEnrollmentNumber] = useState('');
-  const [matchedStudents, setMatchedStudents] = useState<Student[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>('');
+  const [matchedStudent, setMatchedStudent] = useState<Student | null>(null);
   const [studentLoading, setStudentLoading] = useState(false);
   const [studentNotFound, setStudentNotFound] = useState(false);
   const lookupReqRef = useRef(0);
@@ -121,11 +121,12 @@ export const DhiuPrebookPage: React.FC = () => {
     useState<ConfirmedDhiuBooking | null>(null);
 
   useEffect(() => {
-    const unsubCampuses = subscribeActiveCampuses(setActiveCampuses);
-    const unsubDepts = subscribeActiveDepartments(setActiveDepartments);
+    const unsubCampuses = subscribeActiveCampuses((list) => {
+      setActiveCampuses(list);
+      setCampusesLoading(false);
+    });
     return () => {
       unsubCampuses();
-      unsubDepts();
     };
   }, []);
 
@@ -150,39 +151,21 @@ export const DhiuPrebookPage: React.FC = () => {
     }
   }, [pricing, deliveryMethod, paymentMethod]);
 
-  // Prioritize campuses with DHIU / DH PG naming or assigned departments
-  const prioritizedCampusIds = useMemo(() => {
-    const deptCampusSet = new Set<string>();
-    for (const d of activeDepartments) {
-      for (const cid of d.campusIds) deptCampusSet.add(cid);
-    }
-    const sorted = [...activeCampuses].sort((a, b) => {
-      const aDhiu = /\b(dhiu|dh\s*pg|darul\s*huda|pg\s*campus|main)\b/i.test(
-        a.name
-      )
-        ? 0
-        : 1;
-      const bDhiu = /\b(dhiu|dh\s*pg|darul\s*huda|pg\s*campus|main)\b/i.test(
-        b.name
-      )
-        ? 0
-        : 1;
-      if (aDhiu !== bDhiu) return aDhiu - bDhiu;
-      const aDept = deptCampusSet.has(a.id) ? 0 : 1;
-      const bDept = deptCampusSet.has(b.id) ? 0 : 1;
-      if (aDept !== bDept) return aDept - bDept;
-      return (a.order ?? 0) - (b.order ?? 0);
-    });
-    return sorted.map((c) => c.id);
-  }, [activeCampuses, activeDepartments]);
+  // Resolve DH PG Campus strictly for /dhiu
+  const dhPgCampus = useMemo(
+    () =>
+      activeCampuses.find((c) => isDhPgCampusName(c.name)) ||
+      activeCampuses.find((c) => /\b(dh\s*pg|dhiu)\b/i.test(c.name)) ||
+      null,
+    [activeCampuses]
+  );
 
-  // Debounced student lookup on enrollment number change
+  // Debounced student lookup scoped directly to DH PG Campus
   useEffect(() => {
     const trimmed = enrollmentNumber.trim();
-    if (!trimmed || prioritizedCampusIds.length === 0) {
+    if (!trimmed || !dhPgCampus) {
       lookupReqRef.current += 1;
-      setMatchedStudents([]);
-      setSelectedMatchId('');
+      setMatchedStudent(null);
       setStudentLoading(false);
       setStudentNotFound(false);
       return;
@@ -195,19 +178,14 @@ export const DhiuPrebookPage: React.FC = () => {
 
     const timer = window.setTimeout(async () => {
       try {
-        const matches = await lookupStudentAcrossCampuses(
-          prioritizedCampusIds,
-          trimmed
-        );
+        const student = await lookupStudentByEnrollment(dhPgCampus.id, trimmed);
         if (cancelled || reqId !== lookupReqRef.current) return;
-        setMatchedStudents(matches);
-        setSelectedMatchId(matches[0]?.id || '');
-        setStudentNotFound(matches.length === 0);
+        setMatchedStudent(student);
+        setStudentNotFound(!student);
       } catch (err) {
         if (!cancelled && reqId === lookupReqRef.current) {
           console.error('Student lookup failed:', err);
-          setMatchedStudents([]);
-          setSelectedMatchId('');
+          setMatchedStudent(null);
           setStudentNotFound(true);
         }
       } finally {
@@ -221,15 +199,7 @@ export const DhiuPrebookPage: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [enrollmentNumber, prioritizedCampusIds]);
-
-  const matchedStudent = useMemo(
-    () =>
-      matchedStudents.find((s) => s.id === selectedMatchId) ||
-      matchedStudents[0] ||
-      null,
-    [matchedStudents, selectedMatchId]
-  );
+  }, [enrollmentNumber, dhPgCampus]);
 
   // Automatic PIN Code Lookup when 6 digits are entered
   useEffect(() => {
@@ -482,8 +452,7 @@ export const DhiuPrebookPage: React.FC = () => {
   const handleReset = () => {
     setConfirmedBooking(null);
     setEnrollmentNumber('');
-    setMatchedStudents([]);
-    setSelectedMatchId('');
+    setMatchedStudent(null);
     setStudentNotFound(false);
     setPhone('');
     setCopies(1);
@@ -548,7 +517,8 @@ export const DhiuPrebookPage: React.FC = () => {
                 Booking Confirmed
               </h1>
               <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
-                Your DHIU student pre-booking has been recorded.
+                Your {confirmedBooking.campusName || 'DH PG Campus'} student
+                pre-booking has been recorded.
               </p>
               <div className="inline-flex flex-col items-center px-5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756]">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-[#B7B2D9]">
@@ -716,15 +686,26 @@ export const DhiuPrebookPage: React.FC = () => {
         <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-[#2E2756] flex items-center justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#111827] dark:text-[#F5F3FF]">
-              {content.wizardTitle} — DHIU
+              {content.wizardTitle} — DH PG Campus
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-[#B7B2D9] mt-0.5 tabular-nums">
-              Student pre-booking · Rs {unitPrice} per copy
+              {dhPgCampus?.name || 'DH PG Campus'} · Student pre-booking · Rs{' '}
+              {unitPrice} per copy
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5" noValidate>
+          {!campusesLoading && !dhPgCampus && (
+            <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 px-4 py-3 flex items-start gap-2.5 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                DH PG Campus is currently unavailable. Please contact the union
+                office.
+              </span>
+            </div>
+          )}
+
           {/* 1. Enrollment Number */}
           <div className="space-y-1.5">
             <label
@@ -741,8 +722,9 @@ export const DhiuPrebookPage: React.FC = () => {
                 maxLength={50}
                 value={enrollmentNumber}
                 onChange={(e) => setEnrollmentNumber(e.target.value)}
-                placeholder="Enter your enrollment number"
-                className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                placeholder="Enter your DH PG Campus enrollment number"
+                disabled={!campusesLoading && !dhPgCampus}
+                className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums disabled:opacity-50"
               />
               {studentLoading && (
                 <Loader2 className="w-4 h-4 animate-spin text-[#EF4444] shrink-0" />
@@ -751,34 +733,10 @@ export const DhiuPrebookPage: React.FC = () => {
 
             {studentNotFound && !studentLoading && enrollmentNumber.trim() && (
               <p className="text-xs text-[#DC2626] dark:text-red-400">
-                No student found for this enrollment number
+                No DH PG Campus student found for this enrollment number
               </p>
             )}
           </div>
-
-          {/* Multiple campus match disambiguation if ever needed */}
-          {matchedStudents.length > 1 && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="dhiu-campus-match"
-                className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
-              >
-                Select Campus
-              </label>
-              <select
-                id="dhiu-campus-match"
-                value={selectedMatchId}
-                onChange={(e) => setSelectedMatchId(e.target.value)}
-                className="w-full h-12 px-3.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus:border-[#EF4444] text-sm text-[#111827] dark:text-[#F5F3FF] focus:outline-none"
-              >
-                {matchedStudents.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.campusName} — {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {/* Auto Name & Department as Read-Only Labels */}
           {matchedStudent && (

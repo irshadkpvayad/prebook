@@ -36,7 +36,10 @@ import {
   createBooking,
   getNextBookingPreviewId,
 } from '../../services/bookingService';
-import { subscribeActiveCampuses } from '../../services/campusService';
+import {
+  isDhPgCampusName,
+  subscribeActiveCampuses,
+} from '../../services/campusService';
 import { subscribeActiveClasses } from '../../services/classService';
 import { subscribeActiveDepartments } from '../../services/departmentService';
 import { lookupStudentByEnrollment } from '../../services/studentService';
@@ -250,19 +253,24 @@ export const PrebookWizardPage: React.FC = () => {
     };
   }, []);
 
+  const mainCampuses = useMemo(
+    () => activeCampuses.filter((c) => !isDhPgCampusName(c.name)),
+    [activeCampuses]
+  );
+
   useEffect(() => {
     if (
       selectedCampusId &&
       !campusesLoading &&
-      !activeCampuses.some((c) => c.id === selectedCampusId)
+      !mainCampuses.some((c) => c.id === selectedCampusId)
     ) {
       setSelectedCampusId(null);
     }
-  }, [activeCampuses, campusesLoading, selectedCampusId]);
+  }, [mainCampuses, campusesLoading, selectedCampusId]);
 
   const selectedCampus = useMemo(
-    () => activeCampuses.find((c) => c.id === selectedCampusId) || null,
-    [activeCampuses, selectedCampusId]
+    () => mainCampuses.find((c) => c.id === selectedCampusId) || null,
+    [mainCampuses, selectedCampusId]
   );
 
   const availableDepartmentsForCampus = useMemo(() => {
@@ -271,14 +279,14 @@ export const PrebookWizardPage: React.FC = () => {
         dept.campusIds.includes(selectedCampusId)
       );
     }
-    if (activeCampuses.length === 0 && !pricing.requireCampusSelection) {
+    if (mainCampuses.length === 0 && !pricing.requireCampusSelection) {
       return activeDepartments;
     }
     return [];
   }, [
     activeDepartments,
     selectedCampusId,
-    activeCampuses.length,
+    mainCampuses.length,
     pricing.requireCampusSelection,
   ]);
 
@@ -288,14 +296,14 @@ export const PrebookWizardPage: React.FC = () => {
         cls.campusIds.includes(selectedCampusId)
       );
     }
-    if (activeCampuses.length === 0 && !pricing.requireCampusSelection) {
+    if (mainCampuses.length === 0 && !pricing.requireCampusSelection) {
       return activeClasses;
     }
     return [];
   }, [
     activeClasses,
     selectedCampusId,
-    activeCampuses.length,
+    mainCampuses.length,
     pricing.requireCampusSelection,
   ]);
 
@@ -432,7 +440,7 @@ export const PrebookWizardPage: React.FC = () => {
 
   const campusSelectionError = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
-    if (activeCampuses.length === 0) {
+    if (mainCampuses.length === 0) {
       return pricing.requireCampusSelection
         ? 'No campuses are available right now. Please contact the union office.'
         : null;
@@ -445,7 +453,7 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.askDarulHudaStudent,
     pricing.requireCampusSelection,
     isDarulHudaStudent,
-    activeCampuses.length,
+    mainCampuses.length,
     selectedCampusId,
   ]);
 
@@ -494,7 +502,7 @@ export const PrebookWizardPage: React.FC = () => {
   const classSelectionError = useMemo(() => {
     if (!pricing.askDarulHudaStudent || isDarulHudaStudent !== true) return null;
     if (!showClassField) return null;
-    if (activeCampuses.length > 0 && !selectedCampusId) {
+    if (mainCampuses.length > 0 && !selectedCampusId) {
       return null; // Wait for campus selection first
     }
     if (availableClassesForCampus.length === 0) {
@@ -511,7 +519,7 @@ export const PrebookWizardPage: React.FC = () => {
     pricing.requireClassSelection,
     isDarulHudaStudent,
     showClassField,
-    activeCampuses.length,
+    mainCampuses.length,
     selectedCampusId,
     availableClassesForCampus.length,
     selectedClassId,
@@ -1583,7 +1591,7 @@ export const PrebookWizardPage: React.FC = () => {
                             >
                               <span className="block text-sm font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]">
                                 {content.campusSelectLabel}
-                                {(activeCampuses.length > 0 ||
+                                {(mainCampuses.length > 0 ||
                                   pricing.requireCampusSelection) && (
                                   <span className="text-[#DC2626] ml-1">*</span>
                                 )}
@@ -1598,7 +1606,7 @@ export const PrebookWizardPage: React.FC = () => {
                             <SearchableCampusSelect
                               id="campus-select"
                               variant="public"
-                              campuses={activeCampuses}
+                              campuses={mainCampuses}
                               value={selectedCampusId}
                               onChange={(campus) => {
                                 const nextCampusId = campus ? campus.id : null;
@@ -1640,7 +1648,7 @@ export const PrebookWizardPage: React.FC = () => {
                             />
 
                             {campusSelectionError &&
-                              (campusTouched || activeCampuses.length === 0) && (
+                              (campusTouched || mainCampuses.length === 0) && (
                                 <p className="text-xs text-[#DC2626]">
                                   {campusSelectionError}
                                 </p>
@@ -1747,7 +1755,7 @@ export const PrebookWizardPage: React.FC = () => {
                                   departments={availableDepartmentsForCampus}
                                   value={selectedDepartmentId}
                                   disabled={
-                                    activeCampuses.length > 0 && !selectedCampusId
+                                    mainCampuses.length > 0 && !selectedCampusId
                                   }
                                   onChange={(dept) => {
                                     setSelectedDepartmentId(
@@ -1800,19 +1808,19 @@ export const PrebookWizardPage: React.FC = () => {
                                   classes={availableClassesForCampus}
                                   value={selectedClassId}
                                   disabled={
-                                    activeCampuses.length > 0 && !selectedCampusId
+                                    mainCampuses.length > 0 && !selectedCampusId
                                   }
                                   onChange={(cls) => {
                                     setSelectedClassId(cls ? cls.id : null);
                                     setClassTouched(true);
                                   }}
                                   placeholder={
-                                    activeCampuses.length > 0 && !selectedCampusId
+                                    mainCampuses.length > 0 && !selectedCampusId
                                       ? 'Select a campus first...'
                                       : content.classSelectPlaceholder
                                   }
                                   emptyText={
-                                    activeCampuses.length > 0 && !selectedCampusId
+                                    mainCampuses.length > 0 && !selectedCampusId
                                       ? 'Select a campus first'
                                       : 'No classes assigned to this campus'
                                   }
