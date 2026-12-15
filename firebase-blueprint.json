@@ -387,12 +387,122 @@
         }
       },
       "required": ["lastNumber"]
+    },
+    "BookingStatus": {
+      "title": "BookingStatus",
+      "description": "PII-free public order status projection keyed by human-readable bookingId for live approval status tracking.",
+      "type": "object",
+      "properties": {
+        "bookingId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "campusId": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "campusName": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "enrollmentNumber": {
+          "type": ["string", "null"],
+          "maxLength": 50
+        },
+        "departmentName": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
+        "copies": {
+          "type": "integer"
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["postal", "pickup"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["online", "offline"]
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending", "verified", "paid", "rejected"]
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["pending", "dispatched", "delivered", "collected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookingId",
+        "studentName",
+        "copies",
+        "deliveryMethod",
+        "paymentMethod",
+        "totalAmount",
+        "paymentStatus",
+        "deliveryStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentOrderRef": {
+      "title": "StudentOrderRef",
+      "description": "Deterministic student-to-bookingId index keyed by campusId__enrollmentHex with zero PII.",
+      "type": "object",
+      "properties": {
+        "campusId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "latestBookingId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "bookingIds": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["campusId", "latestBookingId", "bookingIds", "updatedAt"]
     }
   },
   "firestore": {
     "/bookings/{bookingDocId}": {
       "schema": { "$ref": "#/entities/Booking" },
       "description": "Pre-booking submissions containing customer PII and order status."
+    },
+    "/bookingStatuses/{bookingId}": {
+      "schema": { "$ref": "#/entities/BookingStatus" },
+      "description": "PII-free public order status projection keyed by bookingId."
+    },
+    "/studentOrderRefs/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentOrderRef" },
+      "description": "Deterministic mapping from student doc ID to their booking IDs."
     },
     "/campuses/{campusId}": {
       "schema": { "$ref": "#/entities/Campus" },

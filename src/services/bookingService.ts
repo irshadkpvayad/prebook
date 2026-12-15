@@ -8,12 +8,19 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import type { Booking, BookingInput } from '../types';
+import type {
+  Booking,
+  BookingInput,
+  BookingStatusRecord,
+  StudentOrderRef,
+} from '../types';
+import { buildStudentDocId, normalizeEnrollmentNumber } from './studentService';
 
 const YEAR = new Date().getFullYear();
 
@@ -36,6 +43,18 @@ function buildBookingPayload(
   bookingId: string,
   isPublicCreate: boolean
 ): Record<string, unknown> {
+  const allowPublicPaid =
+    input.paymentStatus === 'paid' &&
+    input.paymentMethod === 'online' &&
+    input.isDarulHudaStudent === true &&
+    Boolean(input.campusId);
+
+  const resolvedPaymentStatus = isPublicCreate
+    ? allowPublicPaid
+      ? 'paid'
+      : 'pending'
+    : input.paymentStatus || 'pending';
+
   return {
     bookingId: bookingId.trim().toUpperCase().slice(0, 40),
     fullName: input.fullName.trim().slice(0, 120),
@@ -52,9 +71,7 @@ function buildBookingPayload(
     deliveryCharge: Math.max(0, Number(input.deliveryCharge) || 0),
     paymentMethod: input.paymentMethod === 'online' ? 'online' : 'offline',
     totalAmount: Math.max(0, Number(input.totalAmount) || 0),
-    paymentStatus: isPublicCreate
-      ? 'pending'
-      : input.paymentStatus || 'pending',
+    paymentStatus: resolvedPaymentStatus,
     deliveryStatus: isPublicCreate
       ? 'pending'
       : input.deliveryStatus || 'pending',
@@ -96,25 +113,181 @@ function buildBookingPayload(
   };
 }
 
+function buildBookingStatusPayload(
+  source: {
+    bookingId: string;
+    campusId?: string | null;
+    campusName?: string | null;
+    fullName: string;
+    admissionNumber?: string | null;
+    departmentName?: string | null;
+    copies: number;
+    deliveryMethod: 'postal' | 'pickup';
+    paymentMethod: 'online' | 'offline';
+    totalAmount: number;
+    paymentStatus: Booking['paymentStatus'];
+    deliveryStatus: Booking['deliveryStatus'];
+  },
+  createdAtValue: unknown
+): Record<string, unknown> {
+  return {
+    bookingId: source.bookingId.trim().toUpperCase().slice(0, 40),
+    campusId: source.campusId ? source.campusId.trim().slice(0, 128) : null,
+    campusName: source.campusName
+      ? source.campusName.trim().slice(0, 200)
+      : null,
+    studentName: source.fullName.trim().slice(0, 120),
+    enrollmentNumber: source.admissionNumber
+      ? source.admissionNumber.trim().slice(0, 50)
+      : null,
+    departmentName: source.departmentName
+      ? source.departmentName.trim().slice(0, 200)
+      : null,
+    copies: Math.max(1, Math.min(1000, Math.round(Number(source.copies) || 1))),
+    deliveryMethod: source.deliveryMethod === 'postal' ? 'postal' : 'pickup',
+    paymentMethod: source.paymentMethod === 'online' ? 'online' : 'offline',
+    totalAmount: Math.max(0, Number(source.totalAmount) || 0),
+    paymentStatus: source.paymentStatus,
+    deliveryStatus: source.deliveryStatus,
+    createdAt: createdAtValue,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+async function syncPublicStatusForBooking(booking: Booking): Promise<void> {
+  const cleanId = booking.bookingId?.trim().toUpperCase();
+  if (!cleanId) return;
+
+  try {
+    const statusRef = doc(db, 'bookingStatuses', cleanId);
+    const statusSnap = await getDoc(statusRef);
+    const createdAtVal = statusSnap.exists()
+      ? statusSnap.data().createdAt
+      : serverTimestamp();
+
+    await setDoc(
+      statusRef,
+      buildBookingStatusPayload(
+        {
+          bookingId: cleanId,
+          campusId: booking.isDarulHudaStudent ? booking.campusId ?? null : null,
+          campusName: booking.isDarulHudaStudent
+            ? booking.campusName ?? null
+            : null,
+          fullName: booking.fullName,
+          admissionNumber: booking.isDarulHudaStudent
+            ? booking.admissionNumber ?? null
+            : null,
+          departmentName: booking.isDarulHudaStudent
+            ? booking.departmentName ?? null
+            : null,
+          copies: booking.copies,
+          deliveryMethod: booking.deliveryMethod,
+          paymentMethod: booking.paymentMethod,
+          totalAmount: booking.totalAmount,
+          paymentStatus: booking.paymentStatus,
+          deliveryStatus: booking.deliveryStatus,
+        },
+        createdAtVal
+      )
+    );
+
+    if (
+      booking.isDarulHudaStudent &&
+      booking.campusId &&
+      booking.admissionNumber
+    ) {
+      const sDocId = buildStudentDocId(
+        booking.campusId,
+        booking.admissionNumber
+      );
+      const sOrderRef = doc(db, 'studentOrderRefs', sDocId);
+      const sOrderSnap = await getDoc(sOrderRef);
+      const existingIds: string[] = sOrderSnap.exists()
+        ? Array.isArray(sOrderSnap.data().bookingIds)
+          ? (sOrderSnap.data().bookingIds as string[])
+          : []
+        : [];
+      if (!existingIds.includes(cleanId)) {
+        const nextIds = [...existingIds, cleanId].slice(-50);
+        await setDoc(sOrderRef, {
+          campusId: booking.campusId.trim().slice(0, 128),
+          latestBookingId: cleanId,
+          bookingIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Could not sync public booking status:', err);
+  }
+}
+
 export async function createBooking(
   input: BookingInput,
   isPublicCreate = true
 ): Promise<{ id: string; bookingId: string }> {
   const counterRef = doc(db, 'counters', 'bookings');
+  const cleanCampusId =
+    input.isDarulHudaStudent && input.campusId
+      ? input.campusId.trim().slice(0, 128)
+      : '';
+  const cleanAdmission =
+    input.isDarulHudaStudent && input.admissionNumber
+      ? normalizeEnrollmentNumber(input.admissionNumber).slice(0, 50)
+      : '';
+  const studentDocId =
+    cleanCampusId && cleanAdmission
+      ? buildStudentDocId(cleanCampusId, cleanAdmission)
+      : '';
+
   try {
     const result = await runTransaction(db, async (tx) => {
       const counterSnap = await tx.get(counterRef);
+      let studentExists = false;
+      let studentOrderSnap: Awaited<ReturnType<typeof tx.get>> | null = null;
+      const studentOrderRef = studentDocId
+        ? doc(db, 'studentOrderRefs', studentDocId)
+        : null;
+
+      if (studentDocId && studentOrderRef) {
+        const studentSnap = await tx.get(doc(db, 'students', studentDocId));
+        studentExists = studentSnap.exists();
+        if (studentExists) {
+          studentOrderSnap = await tx.get(studentOrderRef);
+        }
+      }
+
       const currentNum = counterSnap.exists()
         ? Number(counterSnap.data().lastNumber || 0)
         : 0;
       const nextNum = currentNum + 1;
-      const generatedId =
+      const generatedId = (
         input.bookingId && !isPublicCreate
           ? input.bookingId.trim().toUpperCase()
-          : formatBookingId(nextNum);
+          : formatBookingId(nextNum)
+      ).slice(0, 40);
 
       const bookingRef = doc(collection(db, 'bookings'));
       const payload = buildBookingPayload(input, generatedId, isPublicCreate);
+      const statusRef = doc(db, 'bookingStatuses', generatedId);
+      const statusPayload = buildBookingStatusPayload(
+        {
+          bookingId: generatedId,
+          campusId: (payload.campusId as string | null) ?? null,
+          campusName: (payload.campusName as string | null) ?? null,
+          fullName: payload.fullName as string,
+          admissionNumber: (payload.admissionNumber as string | null) ?? null,
+          departmentName: (payload.departmentName as string | null) ?? null,
+          copies: payload.copies as number,
+          deliveryMethod: payload.deliveryMethod as 'postal' | 'pickup',
+          paymentMethod: payload.paymentMethod as 'online' | 'offline',
+          totalAmount: payload.totalAmount as number,
+          paymentStatus: payload.paymentStatus as Booking['paymentStatus'],
+          deliveryStatus: payload.deliveryStatus as Booking['deliveryStatus'],
+        },
+        serverTimestamp()
+      );
 
       if (counterSnap.exists()) {
         tx.update(counterRef, { lastNumber: nextNum });
@@ -122,6 +295,38 @@ export async function createBooking(
         tx.set(counterRef, { lastNumber: nextNum });
       }
       tx.set(bookingRef, payload);
+      tx.set(statusRef, statusPayload);
+
+      if (studentExists && studentOrderRef && studentOrderSnap) {
+        const existingIds: string[] = studentOrderSnap.exists()
+          ? Array.isArray(
+              (studentOrderSnap.data() as StudentOrderRef).bookingIds
+            )
+            ? (studentOrderSnap.data() as StudentOrderRef).bookingIds
+            : []
+          : [];
+        if (existingIds.length === 0) {
+          tx.set(studentOrderRef, {
+            campusId: cleanCampusId,
+            latestBookingId: generatedId,
+            bookingIds: [generatedId],
+            updatedAt: serverTimestamp(),
+          });
+        } else if (
+          existingIds.length < 50 &&
+          !existingIds.includes(generatedId)
+        ) {
+          const existingCampus =
+            (studentOrderSnap.data() as StudentOrderRef).campusId ||
+            cleanCampusId;
+          tx.update(studentOrderRef, {
+            campusId: existingCampus,
+            latestBookingId: generatedId,
+            bookingIds: [...existingIds, generatedId],
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
 
       return { id: bookingRef.id, bookingId: generatedId };
     });
@@ -130,6 +335,99 @@ export async function createBooking(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'bookings');
   }
+}
+
+export function subscribeBookingStatus(
+  bookingId: string,
+  onData: (status: BookingStatusRecord | null) => void
+): Unsubscribe {
+  const cleanId = bookingId.trim().toUpperCase();
+  if (!cleanId) {
+    onData(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'bookingStatuses', cleanId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(snap.data() as BookingStatusRecord);
+    },
+    (error) => {
+      console.warn('Booking status listener error:', error);
+      onData(null);
+    }
+  );
+}
+
+export async function getStudentOrderIds(
+  campusId: string,
+  enrollmentNumber: string
+): Promise<string[]> {
+  const cleanCampus = String(campusId || '').trim();
+  const normEnr = normalizeEnrollmentNumber(enrollmentNumber);
+  if (!cleanCampus || !normEnr) return [];
+
+  const sDocId = buildStudentDocId(cleanCampus, normEnr);
+  try {
+    const snap = await getDoc(doc(db, 'studentOrderRefs', sDocId));
+    if (!snap.exists()) return [];
+    const data = snap.data() as StudentOrderRef;
+    return Array.isArray(data.bookingIds) ? data.bookingIds : [];
+  } catch (err) {
+    console.warn('Student order ref lookup failed:', err);
+    return [];
+  }
+}
+
+export function subscribeBookingStatusesByIds(
+  bookingIds: string[],
+  onData: (statuses: BookingStatusRecord[]) => void
+): Unsubscribe {
+  const uniqueIds = Array.from(
+    new Set(
+      bookingIds
+        .map((id) => String(id || '').trim().toUpperCase())
+        .filter(Boolean)
+    )
+  ).slice(-10);
+
+  if (uniqueIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+
+  const map = new Map<string, BookingStatusRecord>();
+  const emit = () => {
+    const ordered = [...uniqueIds]
+      .reverse()
+      .map((id) => map.get(id))
+      .filter((item): item is BookingStatusRecord => Boolean(item));
+    onData(ordered);
+  };
+
+  const unsubs = uniqueIds.map((id) =>
+    onSnapshot(
+      doc(db, 'bookingStatuses', id),
+      (snap) => {
+        if (snap.exists()) {
+          map.set(id, snap.data() as BookingStatusRecord);
+        } else {
+          map.delete(id);
+        }
+        emit();
+      },
+      (err) => {
+        console.warn(`Status listener failed for ${id}:`, err);
+      }
+    )
+  );
+
+  return () => {
+    for (const u of unsubs) u();
+  };
 }
 
 export function subscribeBookings(
@@ -159,11 +457,15 @@ export async function updateBooking(
   const path = `bookings/${docId}`;
   try {
     const docRef = doc(db, 'bookings', docId);
+    const existingSnap = await getDoc(docRef);
     const cleanUpdates: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
     };
     if (updates.bookingId !== undefined)
-      cleanUpdates.bookingId = updates.bookingId.trim().toUpperCase().slice(0, 40);
+      cleanUpdates.bookingId = updates.bookingId
+        .trim()
+        .toUpperCase()
+        .slice(0, 40);
     if (updates.fullName !== undefined)
       cleanUpdates.fullName = updates.fullName.trim().slice(0, 120);
     if (updates.place !== undefined)
@@ -179,7 +481,10 @@ export async function updateBooking(
     if (updates.pinCode !== undefined)
       cleanUpdates.pinCode = updates.pinCode.trim().slice(0, 6);
     if (updates.copies !== undefined)
-      cleanUpdates.copies = Math.max(1, Math.min(1000, Math.round(Number(updates.copies))));
+      cleanUpdates.copies = Math.max(
+        1,
+        Math.min(1000, Math.round(Number(updates.copies)))
+      );
     if (updates.pricePerCopy !== undefined)
       cleanUpdates.pricePerCopy = Math.max(0, Number(updates.pricePerCopy));
     if (updates.regularPrice !== undefined)
@@ -230,6 +535,29 @@ export async function updateBooking(
         : null;
 
     await updateDoc(docRef, cleanUpdates);
+
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Omit<Booking, 'id'>;
+      const merged: Booking = {
+        id: docId,
+        ...existingData,
+        ...updates,
+        bookingId:
+          (cleanUpdates.bookingId as string | undefined) ||
+          existingData.bookingId,
+      };
+      if (
+        cleanUpdates.bookingId &&
+        cleanUpdates.bookingId !== existingData.bookingId
+      ) {
+        try {
+          await deleteDoc(doc(db, 'bookingStatuses', existingData.bookingId));
+        } catch {
+          // Ignore missing legacy status doc
+        }
+      }
+      await syncPublicStatusForBooking(merged);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -240,15 +568,35 @@ export async function bulkUpdateBookings(
   updates: Partial<Pick<Booking, 'paymentStatus' | 'deliveryStatus'>>
 ): Promise<void> {
   if (docIds.length === 0) return;
+  const BATCH_LIMIT = 450;
   try {
-    const batch = writeBatch(db);
-    for (const id of docIds) {
-      batch.update(doc(db, 'bookings', id), {
-        ...updates,
-        updatedAt: serverTimestamp(),
-      });
+    const snapshots = await Promise.all(
+      docIds.map((id) => getDoc(doc(db, 'bookings', id)))
+    );
+
+    for (let i = 0; i < docIds.length; i += BATCH_LIMIT) {
+      const chunk = docIds.slice(i, i + BATCH_LIMIT);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.update(doc(db, 'bookings', id), {
+          ...updates,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
     }
-    await batch.commit();
+
+    await Promise.all(
+      snapshots.map(async (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Omit<Booking, 'id'>;
+        await syncPublicStatusForBooking({
+          id: snap.id,
+          ...data,
+          ...updates,
+        });
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'bookings/bulk');
   }
@@ -258,6 +606,10 @@ export async function bulkDeleteBookings(docIds: string[]): Promise<void> {
   if (docIds.length === 0) return;
   const BATCH_LIMIT = 450;
   try {
+    const snapshots = await Promise.all(
+      docIds.map((id) => getDoc(doc(db, 'bookings', id)))
+    );
+
     for (let i = 0; i < docIds.length; i += BATCH_LIMIT) {
       const chunk = docIds.slice(i, i + BATCH_LIMIT);
       const batch = writeBatch(db);
@@ -266,6 +618,19 @@ export async function bulkDeleteBookings(docIds: string[]): Promise<void> {
       }
       await batch.commit();
     }
+
+    await Promise.all(
+      snapshots.map(async (snap) => {
+        if (!snap.exists()) return;
+        const bId = (snap.data() as Booking).bookingId;
+        if (!bId) return;
+        try {
+          await deleteDoc(doc(db, 'bookingStatuses', bId));
+        } catch {
+          // Ignore missing status doc
+        }
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'bookings/bulk-delete');
   }
@@ -274,7 +639,18 @@ export async function bulkDeleteBookings(docIds: string[]): Promise<void> {
 export async function deleteBooking(docId: string): Promise<void> {
   const path = `bookings/${docId}`;
   try {
+    const snap = await getDoc(doc(db, 'bookings', docId));
     await deleteDoc(doc(db, 'bookings', docId));
+    if (snap.exists()) {
+      const bId = (snap.data() as Booking).bookingId;
+      if (bId) {
+        try {
+          await deleteDoc(doc(db, 'bookingStatuses', bId));
+        } catch {
+          // Ignore missing status doc
+        }
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

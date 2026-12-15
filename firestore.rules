@@ -97,6 +97,44 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBookingStatus(data) {
+      return data.keys().hasAll([
+          'bookingId', 'studentName', 'copies', 'deliveryMethod',
+          'paymentMethod', 'totalAmount', 'paymentStatus', 'deliveryStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingId', 'campusId', 'campusName', 'studentName',
+          'enrollmentNumber', 'departmentName', 'copies', 'deliveryMethod',
+          'paymentMethod', 'totalAmount', 'paymentStatus', 'deliveryStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 40 && data.bookingId.matches('^[A-Z0-9\\-]+$') &&
+        (!('campusId' in data) || data.campusId == null || (data.campusId is string && data.campusId.size() <= 128)) &&
+        (!('campusName' in data) || data.campusName == null || (data.campusName is string && data.campusName.size() <= 200)) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        (!('enrollmentNumber' in data) || data.enrollmentNumber == null || (data.enrollmentNumber is string && data.enrollmentNumber.size() <= 50)) &&
+        (!('departmentName' in data) || data.departmentName == null || (data.departmentName is string && data.departmentName.size() <= 200)) &&
+        data.copies is int && data.copies >= 1 && data.copies <= 1000 &&
+        data.deliveryMethod in ['postal', 'pickup'] &&
+        data.paymentMethod in ['online', 'offline'] &&
+        (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
+        data.paymentStatus in ['pending', 'verified', 'paid', 'rejected'] &&
+        data.deliveryStatus in ['pending', 'dispatched', 'delivered', 'collected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentOrderRef(data) {
+      return data.keys().hasAll(['campusId', 'latestBookingId', 'bookingIds', 'updatedAt']) &&
+        data.keys().hasOnly(['campusId', 'latestBookingId', 'bookingIds', 'updatedAt']) &&
+        data.campusId is string && data.campusId.size() >= 1 && data.campusId.size() <= 128 &&
+        data.latestBookingId is string && data.latestBookingId.size() >= 5 && data.latestBookingId.size() <= 40 && data.latestBookingId.matches('^[A-Z0-9\\-]+$') &&
+        data.bookingIds is list && data.bookingIds.size() >= 1 && data.bookingIds.size() <= 50 &&
+        data.bookingIds[0] is string && data.bookingIds[0].size() >= 5 && data.bookingIds[0].size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidCampus(data) {
       return data.keys().hasAll(['name', 'nameMl', 'active', 'order', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['name', 'nameMl', 'active', 'order', 'createdAt', 'updatedAt']) &&
@@ -309,9 +347,16 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            incoming().paymentStatus == 'pending' &&
             incoming().deliveryStatus == 'pending' &&
-            incoming().notes == ''
+            incoming().notes == '' && (
+              incoming().paymentStatus == 'pending' ||
+              (
+                incoming().paymentMethod == 'online' &&
+                incoming().isDarulHudaStudent == true &&
+                incoming().campusId != null &&
+                incoming().paymentStatus == 'paid'
+              )
+            )
           )
         );
 
@@ -331,6 +376,79 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(bookingDocId) && isAdmin();
+    }
+
+    // Public order status projection (zero PII): readable by exact bookingId only
+    match /bookingStatuses/{bookingId} {
+      allow get: if isValidId(bookingId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(bookingId) &&
+        isValidBookingStatus(incoming()) &&
+        incoming().bookingId == bookingId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().createdAt == request.time &&
+            incoming().deliveryStatus == 'pending' && (
+              incoming().paymentStatus == 'pending' ||
+              (
+                incoming().paymentMethod == 'online' &&
+                incoming().campusId != null &&
+                incoming().paymentStatus == 'paid'
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(bookingId) &&
+        isAdmin() &&
+        isValidBookingStatus(incoming()) &&
+        incoming().bookingId == existing().bookingId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'campusId', 'campusName', 'studentName', 'enrollmentNumber',
+          'departmentName', 'copies', 'deliveryMethod', 'paymentMethod',
+          'totalAmount', 'paymentStatus', 'deliveryStatus', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // Deterministic student-to-bookingId index (zero PII)
+    match /studentOrderRefs/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(studentId) &&
+        isValidStudentOrderRef(incoming()) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/students/$(studentId)) &&
+            incoming().bookingIds.size() == 1 &&
+            incoming().latestBookingId == incoming().bookingIds[0] &&
+            existsAfter(/databases/$(database)/documents/bookingStatuses/$(incoming().latestBookingId))
+          )
+        );
+
+      allow update: if isValidId(studentId) &&
+        isValidStudentOrderRef(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'campusId', 'latestBookingId', 'bookingIds', 'updatedAt'
+        ]) && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/students/$(studentId)) &&
+            incoming().campusId == existing().campusId &&
+            incoming().bookingIds.size() == existing().bookingIds.size() + 1 &&
+            incoming().bookingIds.hasAll(existing().bookingIds) &&
+            incoming().latestBookingId in incoming().bookingIds &&
+            !(incoming().latestBookingId in existing().bookingIds) &&
+            existsAfter(/databases/$(database)/documents/bookingStatuses/$(incoming().latestBookingId))
+          )
+        );
+
+      allow delete: if isValidId(studentId) && isAdmin();
     }
 
     // Campuses: active campuses are publicly readable; all CRUD restricted to admins

@@ -66,6 +66,30 @@ export interface BookingInput {
   className?: string | null;
 }
 
+export interface BookingStatusRecord {
+  bookingId: string;
+  campusId: string | null;
+  campusName: string | null;
+  studentName: string;
+  enrollmentNumber: string | null;
+  departmentName: string | null;
+  copies: number;
+  deliveryMethod: DeliveryMethod;
+  paymentMethod: PaymentMethod;
+  totalAmount: number;
+  paymentStatus: PaymentStatus;
+  deliveryStatus: DeliveryStatus;
+  createdAt: Timestamp | Date | null;
+  updatedAt: Timestamp | Date | null;
+}
+
+export interface StudentOrderRef {
+  campusId: string;
+  latestBookingId: string;
+  bookingIds: string[];
+  updatedAt: Timestamp | Date | null;
+}
+
 export interface Campus {
   id: string;
   name: string;

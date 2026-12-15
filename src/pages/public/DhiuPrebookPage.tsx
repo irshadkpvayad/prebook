@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Building2,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   CreditCard,
   Download,
@@ -21,20 +22,28 @@ import {
   Plus,
   Printer,
   Truck,
+  XCircle,
 } from 'lucide-react';
 import { UpiQrCode } from '../../components/public/UpiQrCode';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
-import { createBooking } from '../../services/bookingService';
+import {
+  createBooking,
+  getStudentOrderIds,
+  subscribeBookingStatus,
+  subscribeBookingStatusesByIds,
+} from '../../services/bookingService';
 import {
   isDhPgCampusName,
   subscribeActiveCampuses,
 } from '../../services/campusService';
 import { lookupStudentByEnrollment } from '../../services/studentService';
 import type {
+  BookingStatusRecord,
   Campus,
   DeliveryMethod,
   PaymentMethod,
+  PaymentStatus,
   Student,
 } from '../../types';
 import {
@@ -55,6 +64,7 @@ interface ConfirmedDhiuBooking {
   phone: string;
   deliveryMethod: DeliveryMethod;
   paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
   copies: number;
   pricePerCopy: number;
   regularPrice: number;
@@ -69,9 +79,15 @@ interface ConfirmedDhiuBooking {
   createdAtText: string;
 }
 
+function isOrderConfirmed(status: PaymentStatus): boolean {
+  return status === 'paid' || status === 'verified';
+}
+
 export const DhiuPrebookPage: React.FC = () => {
   const { pricing, content, payment, site } = useSettings();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const bookingParam = (searchParams.get('booking') || '').trim().toUpperCase();
 
   // Active campuses (used to resolve DH PG Campus)
   const [activeCampuses, setActiveCampuses] = useState<Campus[]>([]);
@@ -82,6 +98,7 @@ export const DhiuPrebookPage: React.FC = () => {
   const [matchedStudent, setMatchedStudent] = useState<Student | null>(null);
   const [studentLoading, setStudentLoading] = useState(false);
   const [studentNotFound, setStudentNotFound] = useState(false);
+  const [studentOrders, setStudentOrders] = useState<BookingStatusRecord[]>([]);
   const lookupReqRef = useRef(0);
 
   // Contact & Quantity
@@ -119,6 +136,10 @@ export const DhiuPrebookPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] =
     useState<ConfirmedDhiuBooking | null>(null);
+  const [liveStatus, setLiveStatus] = useState<BookingStatusRecord | null>(
+    null
+  );
+  const [liveStatusLoading, setLiveStatusLoading] = useState(false);
 
   useEffect(() => {
     const unsubCampuses = subscribeActiveCampuses((list) => {
@@ -200,6 +221,53 @@ export const DhiuPrebookPage: React.FC = () => {
       window.clearTimeout(timer);
     };
   }, [enrollmentNumber, dhPgCampus]);
+
+  // Subscribe live to existing booking statuses for the matched DH PG Campus student
+  useEffect(() => {
+    if (!dhPgCampus || !matchedStudent) {
+      setStudentOrders([]);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubStatuses: (() => void) | null = null;
+
+    getStudentOrderIds(dhPgCampus.id, matchedStudent.enrollmentNumber)
+      .then((ids) => {
+        if (cancelled) return;
+        if (ids.length === 0) {
+          setStudentOrders([]);
+          return;
+        }
+        unsubStatuses = subscribeBookingStatusesByIds(ids, (records) => {
+          if (!cancelled) setStudentOrders(records);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setStudentOrders([]);
+      });
+
+    return () => {
+      cancelled = true;
+      if (unsubStatuses) unsubStatuses();
+    };
+  }, [dhPgCampus, matchedStudent]);
+
+  // Subscribe live to the active / ?booking= order status so admin approval updates it in real time
+  const activeOrderId = confirmedBooking?.bookingId || bookingParam;
+  useEffect(() => {
+    if (!activeOrderId) {
+      setLiveStatus(null);
+      setLiveStatusLoading(false);
+      return;
+    }
+    setLiveStatusLoading(true);
+    const unsub = subscribeBookingStatus(activeOrderId, (record) => {
+      setLiveStatus(record);
+      setLiveStatusLoading(false);
+    });
+    return () => unsub();
+  }, [activeOrderId]);
 
   // Automatic PIN Code Lookup when 6 digits are entered
   useEffect(() => {
@@ -381,6 +449,9 @@ export const DhiuPrebookPage: React.FC = () => {
     const resolvedPin = isPostal ? cleanPin : '000000';
     const resolvedPhone = phoneDigits.slice(-10);
 
+    const initialPaymentStatus: PaymentStatus =
+      paymentMethod === 'online' ? 'paid' : 'pending';
+
     setSubmitting(true);
     try {
       const result = await createBooking(
@@ -398,6 +469,7 @@ export const DhiuPrebookPage: React.FC = () => {
           deliveryMethod,
           deliveryCharge,
           paymentMethod,
+          paymentStatus: initialPaymentStatus,
           totalAmount: totalPayable,
           isDarulHudaStudent: true,
           campusId: matchedStudent.campusId,
@@ -420,6 +492,7 @@ export const DhiuPrebookPage: React.FC = () => {
         phone: resolvedPhone,
         deliveryMethod,
         paymentMethod,
+        paymentStatus: initialPaymentStatus,
         copies,
         pricePerCopy: unitPrice,
         regularPrice: regularUnitPrice,
@@ -436,7 +509,13 @@ export const DhiuPrebookPage: React.FC = () => {
           timeStyle: 'short',
         }).format(new Date()),
       });
-      showToast(`Booking ${result.bookingId} confirmed!`, 'success');
+      setSearchParams({ booking: result.bookingId }, { replace: true });
+      showToast(
+        paymentMethod === 'online'
+          ? `Order ${result.bookingId} confirmed!`
+          : `Order ${result.bookingId} submitted — pending admin approval.`,
+        paymentMethod === 'online' ? 'success' : 'info'
+      );
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error(err);
@@ -451,9 +530,14 @@ export const DhiuPrebookPage: React.FC = () => {
 
   const handleReset = () => {
     setConfirmedBooking(null);
+    setLiveStatus(null);
+    if (bookingParam) {
+      setSearchParams({}, { replace: true });
+    }
     setEnrollmentNumber('');
     setMatchedStudent(null);
     setStudentNotFound(false);
+    setStudentOrders([]);
     setPhone('');
     setCopies(1);
     setDeliveryMethod(null);
@@ -471,7 +555,7 @@ export const DhiuPrebookPage: React.FC = () => {
     setFormTouched(false);
   };
 
-  if (!pricing.prebookingOpen && !confirmedBooking) {
+  if (!pricing.prebookingOpen && !confirmedBooking && !bookingParam) {
     return (
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <div className="max-w-lg w-full rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm p-8 text-center space-y-4">
@@ -496,45 +580,166 @@ export const DhiuPrebookPage: React.FC = () => {
     );
   }
 
-  if (confirmedBooking) {
+  if (confirmedBooking || bookingParam) {
+    if (!confirmedBooking && liveStatusLoading) {
+      return (
+        <div className="flex-1 flex items-center justify-center px-4 py-12">
+          <div className="max-w-md w-full rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm p-8 text-center space-y-3">
+            <Loader2 className="w-7 h-7 animate-spin text-[#EF4444] mx-auto" />
+            <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
+              Loading order status for {bookingParam}...
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!confirmedBooking && !liveStatus) {
+      return (
+        <div className="flex-1 flex items-center justify-center px-4 py-12">
+          <div className="max-w-md w-full rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 flex items-center justify-center mx-auto text-[#DC2626] dark:text-red-400">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-[#0F172A] dark:text-[#F5F3FF]">
+              Order Not Found
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
+              No booking status was found for reference {bookingParam}.
+            </p>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-sm font-semibold transition-colors"
+            >
+              Back to Pre-booking
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const displayOrder = {
+      bookingId:
+        confirmedBooking?.bookingId || liveStatus?.bookingId || bookingParam,
+      studentName:
+        confirmedBooking?.studentName || liveStatus?.studentName || '',
+      enrollmentNumber:
+        confirmedBooking?.enrollmentNumber ||
+        liveStatus?.enrollmentNumber ||
+        '',
+      campusName:
+        confirmedBooking?.campusName ||
+        liveStatus?.campusName ||
+        'DH PG Campus',
+      departmentName:
+        confirmedBooking?.departmentName || liveStatus?.departmentName || '',
+      deliveryMethod:
+        confirmedBooking?.deliveryMethod ||
+        liveStatus?.deliveryMethod ||
+        'pickup',
+      paymentMethod:
+        confirmedBooking?.paymentMethod ||
+        liveStatus?.paymentMethod ||
+        'offline',
+      paymentStatus:
+        liveStatus?.paymentStatus ||
+        confirmedBooking?.paymentStatus ||
+        'pending',
+      copies: confirmedBooking?.copies || liveStatus?.copies || 1,
+      totalAmount: confirmedBooking?.totalAmount ?? liveStatus?.totalAmount ?? 0,
+    };
+
+    const confirmed = isOrderConfirmed(displayOrder.paymentStatus);
+    const rejected = displayOrder.paymentStatus === 'rejected';
     const waUrl = buildWhatsAppUrl(payment, {
-      bookingId: confirmedBooking.bookingId,
-      fullName: confirmedBooking.studentName,
-      copies: confirmedBooking.copies,
-      amount: confirmedBooking.totalAmount,
+      bookingId: displayOrder.bookingId,
+      fullName: displayOrder.studentName,
+      copies: displayOrder.copies,
+      amount: displayOrder.totalAmount,
     });
 
     return (
       <div className="flex-1 py-8 sm:py-12 px-4">
         <div className="max-w-xl mx-auto rounded-2xl bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] shadow-sm overflow-hidden">
-          <div className="h-1.5 bg-[#EF4444]" />
+          <div
+            className={`h-1.5 ${
+              confirmed
+                ? 'bg-emerald-500'
+                : rejected
+                  ? 'bg-[#DC2626]'
+                  : 'bg-amber-500'
+            }`}
+          />
           <div className="p-6 sm:p-8 space-y-6">
             <div className="text-center space-y-2.5">
-              <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
+              {confirmed ? (
+                <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="w-8 h-8" />
+                </div>
+              ) : rejected ? (
+                <div className="w-14 h-14 rounded-full bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 flex items-center justify-center mx-auto text-[#DC2626] dark:text-red-400">
+                  <XCircle className="w-8 h-8" />
+                </div>
+              ) : (
+                <div className="w-14 h-14 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center mx-auto text-amber-600 dark:text-amber-400">
+                  <Clock className="w-8 h-8" />
+                </div>
+              )}
+
               <h1 className="text-2xl font-bold text-[#0F172A] dark:text-[#F5F3FF]">
-                Booking Confirmed
+                {confirmed
+                  ? 'Order Confirmed'
+                  : rejected
+                    ? 'Order Not Approved'
+                    : 'Order Pending'}
               </h1>
+
               <p className="text-sm text-slate-600 dark:text-[#B7B2D9]">
-                Your {confirmedBooking.campusName || 'DH PG Campus'} student
-                pre-booking has been recorded.
+                {confirmed
+                  ? displayOrder.paymentMethod === 'online'
+                    ? `Your ${displayOrder.campusName} online payment booking is confirmed.`
+                    : `Your payment has been approved by admin. Your ${displayOrder.campusName} booking is now confirmed.`
+                  : rejected
+                    ? 'Your payment could not be verified. Please contact the union office.'
+                    : `Your ${displayOrder.campusName} booking is pending payment at the office. Once admin approves your payment, it will update to Confirmed.`}
               </p>
+
               <div className="inline-flex flex-col items-center px-5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756]">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-[#B7B2D9]">
                   Booking Reference ID
                 </span>
                 <span className="text-xl font-bold font-mono text-[#0F172A] dark:text-[#F5F3FF] tabular-nums mt-0.5">
-                  {confirmedBooking.bookingId}
+                  {displayOrder.bookingId}
                 </span>
               </div>
             </div>
 
             <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24]/70 border border-slate-200 dark:border-[#2E2756] p-4 space-y-2.5 text-sm">
+              <div className="flex items-center justify-between gap-4 pb-2 border-b border-slate-200 dark:border-[#2E2756]">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Order Status
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-semibold ${
+                    confirmed
+                      ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : rejected
+                        ? 'bg-red-50 dark:bg-red-500/15 border-red-200 dark:border-red-500/30 text-[#DC2626] dark:text-red-300'
+                        : 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {confirmed
+                    ? 'Confirmed'
+                    : rejected
+                      ? 'Rejected'
+                      : 'Pending Approval'}
+                </span>
+              </div>
               <div className="flex justify-between gap-4">
                 <span className="text-slate-500 dark:text-[#B7B2D9]">Name</span>
                 <span className="font-semibold text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                  {confirmedBooking.studentName}
+                  {displayOrder.studentName}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
@@ -542,7 +747,7 @@ export const DhiuPrebookPage: React.FC = () => {
                   Enrollment No.
                 </span>
                 <span className="font-mono font-semibold text-[#0F172A] dark:text-[#F5F3FF] tabular-nums text-right">
-                  {confirmedBooking.enrollmentNumber}
+                  {displayOrder.enrollmentNumber}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
@@ -550,58 +755,69 @@ export const DhiuPrebookPage: React.FC = () => {
                   Department
                 </span>
                 <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                  {confirmedBooking.departmentName || '—'}
+                  {displayOrder.departmentName || '—'}
                 </span>
               </div>
-              <div className="flex justify-between gap-4">
-                <span className="text-slate-500 dark:text-[#B7B2D9]">
-                  Phone
-                </span>
-                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] tabular-nums text-right">
-                  {confirmedBooking.phone}
-                </span>
-              </div>
-              <div className="flex justify-between gap-4">
-                <span className="text-slate-500 dark:text-[#B7B2D9]">
-                  Delivery
-                </span>
-                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                  {confirmedBooking.deliveryMethod === 'postal'
-                    ? 'By Post'
-                    : 'By Hand'}
-                </span>
-              </div>
-              {confirmedBooking.deliveryMethod === 'postal' && (
+              {confirmedBooking?.phone && (
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500 dark:text-[#B7B2D9]">
-                    Address
+                    Phone
                   </span>
-                  <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                    {confirmedBooking.address}, {confirmedBooking.postOffice} (
-                    {confirmedBooking.pinCode})
+                  <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] tabular-nums text-right">
+                    {confirmedBooking.phone}
                   </span>
                 </div>
               )}
               <div className="flex justify-between gap-4">
                 <span className="text-slate-500 dark:text-[#B7B2D9]">
+                  Delivery
+                </span>
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                  {displayOrder.deliveryMethod === 'postal'
+                    ? 'By Post'
+                    : 'By Hand'}
+                </span>
+              </div>
+              {confirmedBooking &&
+                confirmedBooking.deliveryMethod === 'postal' && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-slate-500 dark:text-[#B7B2D9]">
+                      Address
+                    </span>
+                    <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
+                      {confirmedBooking.address}, {confirmedBooking.postOffice}{' '}
+                      ({confirmedBooking.pinCode})
+                    </span>
+                  </div>
+                )}
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500 dark:text-[#B7B2D9]">
                   Payment
                 </span>
                 <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                  {confirmedBooking.paymentMethod === 'online'
+                  {displayOrder.paymentMethod === 'online'
                     ? 'Pay Online (UPI)'
                     : 'Pay to Office'}
                 </span>
               </div>
               <div className="pt-2.5 border-t border-slate-200 dark:border-[#2E2756] flex items-center justify-between font-bold text-[#0F172A] dark:text-[#F5F3FF] tabular-nums">
-                <span>Total Amount ({confirmedBooking.copies} copies)</span>
+                <span>Total Amount ({displayOrder.copies} copies)</span>
                 <span className="text-lg text-[#EF4444]">
-                  Rs {confirmedBooking.totalAmount}
+                  Rs {displayOrder.totalAmount}
                 </span>
               </div>
             </div>
 
+            {!confirmed && !rejected && (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                Complete your payment at the office. You can keep this page open
+                or enter your enrollment number on this page anytime later to see
+                your confirmed status.
+              </div>
+            )}
+
             <div className="space-y-3">
-              {confirmedBooking.paymentMethod === 'online' && (
+              {displayOrder.paymentMethod === 'online' && (
                 <a
                   href={waUrl}
                   target="_blank"
@@ -613,40 +829,46 @@ export const DhiuPrebookPage: React.FC = () => {
                 </a>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadBookingReceiptPng({
-                      bookingId: confirmedBooking.bookingId,
-                      fullName: confirmedBooking.studentName,
-                      place: confirmedBooking.place,
-                      phone: confirmedBooking.phone,
-                      address: confirmedBooking.address,
-                      postOffice: confirmedBooking.postOffice,
-                      pinCode: confirmedBooking.pinCode,
-                      copies: confirmedBooking.copies,
-                      pricePerCopy: confirmedBooking.pricePerCopy,
-                      regularPrice: confirmedBooking.regularPrice,
-                      deliveryMethod: confirmedBooking.deliveryMethod,
-                      deliveryCharge: confirmedBooking.deliveryCharge,
-                      paymentMethod: confirmedBooking.paymentMethod,
-                      totalAmount: confirmedBooking.totalAmount,
-                      isDarulHudaStudent: true,
-                      campusName: confirmedBooking.campusName,
-                      admissionNumber: confirmedBooking.enrollmentNumber,
-                      departmentName: confirmedBooking.departmentName,
-                      hasDepartments: true,
-                      createdAtText: confirmedBooking.createdAtText,
-                      brandName: site.brandName,
-                      contactAddress: site.contactAddress,
-                    })
-                  }
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download Receipt</span>
-                </button>
+              <div
+                className={`grid grid-cols-1 ${
+                  confirmedBooking ? 'sm:grid-cols-2' : ''
+                } gap-3`}
+              >
+                {confirmedBooking && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBookingReceiptPng({
+                        bookingId: confirmedBooking.bookingId,
+                        fullName: confirmedBooking.studentName,
+                        place: confirmedBooking.place,
+                        phone: confirmedBooking.phone,
+                        address: confirmedBooking.address,
+                        postOffice: confirmedBooking.postOffice,
+                        pinCode: confirmedBooking.pinCode,
+                        copies: confirmedBooking.copies,
+                        pricePerCopy: confirmedBooking.pricePerCopy,
+                        regularPrice: confirmedBooking.regularPrice,
+                        deliveryMethod: confirmedBooking.deliveryMethod,
+                        deliveryCharge: confirmedBooking.deliveryCharge,
+                        paymentMethod: confirmedBooking.paymentMethod,
+                        totalAmount: confirmedBooking.totalAmount,
+                        isDarulHudaStudent: true,
+                        campusName: confirmedBooking.campusName,
+                        admissionNumber: confirmedBooking.enrollmentNumber,
+                        departmentName: confirmedBooking.departmentName,
+                        hasDepartments: true,
+                        createdAtText: confirmedBooking.createdAtText,
+                        brandName: site.brandName,
+                        contactAddress: site.contactAddress,
+                      })
+                    }
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Receipt</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -740,26 +962,96 @@ export const DhiuPrebookPage: React.FC = () => {
 
           {/* Auto Name & Department as Read-Only Labels */}
           {matchedStudent && (
-            <div
-              className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-4 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
-              aria-live="polite"
-            >
-              <div className="space-y-0.5">
-                <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
-                  Student Name
-                </span>
-                <span className="block text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
-                  {matchedStudent.name}
-                </span>
+            <div className="space-y-3" aria-live="polite">
+              <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-4 py-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-0.5">
+                  <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
+                    Student Name
+                  </span>
+                  <span className="block text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
+                    {matchedStudent.name}
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
+                    Department
+                  </span>
+                  <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
+                    {matchedStudent.departmentName || 'Not assigned'}
+                  </span>
+                </div>
               </div>
-              <div className="space-y-0.5">
-                <span className="block text-xs font-medium text-slate-500 dark:text-[#B7B2D9]">
-                  Department
-                </span>
-                <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
-                  {matchedStudent.departmentName || 'Not assigned'}
-                </span>
-              </div>
+
+              {studentOrders.length > 0 && (
+                <div className="rounded-xl bg-white dark:bg-[#130E2E] border border-slate-200 dark:border-[#2E2756] p-3.5 space-y-2">
+                  <div className="text-xs font-semibold text-slate-500 dark:text-[#B7B2D9]">
+                    Your Previous Bookings ({studentOrders.length})
+                  </div>
+                  <div className="space-y-2">
+                    {studentOrders.map((ord) => {
+                      const ordConfirmed = isOrderConfirmed(ord.paymentStatus);
+                      const ordRejected = ord.paymentStatus === 'rejected';
+                      return (
+                        <div
+                          key={ord.bookingId}
+                          className="flex items-center justify-between gap-3 rounded-lg bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-mono font-bold text-[#111827] dark:text-[#F5F3FF] tabular-nums">
+                              {ord.bookingId}
+                            </div>
+                            <div className="text-slate-500 dark:text-[#B7B2D9] tabular-nums">
+                              {ord.copies} {ord.copies === 1 ? 'copy' : 'copies'}{' '}
+                              · Rs {ord.totalAmount} ·{' '}
+                              {ord.paymentMethod === 'online'
+                                ? 'Pay Online'
+                                : 'Pay to Office'}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ${
+                                ordConfirmed
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                                  : ordRejected
+                                    ? 'bg-red-50 dark:bg-red-500/15 border-red-200 dark:border-red-500/30 text-[#DC2626] dark:text-red-300'
+                                    : 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {ordConfirmed ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : ordRejected ? (
+                                <XCircle className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>
+                                {ordConfirmed
+                                  ? 'Confirmed'
+                                  : ordRejected
+                                    ? 'Rejected'
+                                    : 'Pending'}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSearchParams(
+                                  { booking: ord.bookingId },
+                                  { replace: false }
+                                )
+                              }
+                              className="font-semibold text-[#EF4444] hover:underline"
+                            >
+                              View
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
