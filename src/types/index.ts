@@ -2,6 +2,8 @@ import type { Timestamp } from 'firebase/firestore';
 
 export type DeliveryMethod = 'postal' | 'pickup';
 export type PaymentMethod = 'online' | 'offline';
+export type PaymentGateway = 'razorpay' | 'upi_qr' | 'offline';
+export type OnlineGatewayMode = 'auto' | 'razorpay' | 'upi_qr';
 export type PaymentStatus = 'pending' | 'verified' | 'paid' | 'rejected';
 export type DeliveryStatus = 'pending' | 'dispatched' | 'delivered' | 'collected';
 
@@ -33,6 +35,13 @@ export interface Booking {
   departmentName?: string | null;
   classId?: string | null;
   className?: string | null;
+  email?: string | null;
+  utr?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  paymentGateway?: PaymentGateway | null;
+  confirmationEmailSent?: boolean;
+  confirmationEmailSentAt?: Timestamp | Date | null;
   createdAt: Timestamp | Date | null;
   updatedAt: Timestamp | Date | null;
 }
@@ -64,6 +73,11 @@ export interface BookingInput {
   departmentName?: string | null;
   classId?: string | null;
   className?: string | null;
+  email?: string | null;
+  utr?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  paymentGateway?: PaymentGateway | null;
 }
 
 export interface BookingStatusRecord {
@@ -79,6 +93,8 @@ export interface BookingStatusRecord {
   totalAmount: number;
   paymentStatus: PaymentStatus;
   deliveryStatus: DeliveryStatus;
+  razorpayPaymentId?: string | null;
+  paymentGateway?: PaymentGateway | null;
   createdAt: Timestamp | Date | null;
   updatedAt: Timestamp | Date | null;
 }
@@ -235,6 +251,7 @@ export interface PaymentSettings {
   upiName: string;
   whatsappNumber: string;
   whatsappMessageTemplate: string;
+  onlineGatewayMode?: OnlineGatewayMode;
   updatedAt?: Timestamp | Date | null;
 }
 

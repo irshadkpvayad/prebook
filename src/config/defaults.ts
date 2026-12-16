@@ -198,6 +198,7 @@ export const DEFAULT_PAYMENT: PaymentSettings = {
   whatsappNumber: '919544568133',
   whatsappMessageTemplate:
     'Assalamu Alaikum,\nI have completed the payment for Al-HUDA Pre-booking.\n\nBooking ID: {bookingId}\nName: {fullName}\nCopies: {copies}\nTotal Amount: Rs {amount}\n\nPlease find the payment screenshot attached.',
+  onlineGatewayMode: 'auto',
 };
 
 export const DEFAULT_SITE: SiteSettings = {

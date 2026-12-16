@@ -112,6 +112,33 @@
           "type": ["string", "null"],
           "maxLength": 200
         },
+        "email": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
+        "utr": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "razorpayOrderId": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "razorpayPaymentId": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "paymentGateway": {
+          "type": ["string", "null"],
+          "enum": ["razorpay", "upi_qr", "offline", null]
+        },
+        "confirmationEmailSent": {
+          "type": "boolean"
+        },
+        "confirmationEmailSentAt": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -442,6 +469,14 @@
           "type": "string",
           "enum": ["pending", "dispatched", "delivered", "collected"]
         },
+        "razorpayPaymentId": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "paymentGateway": {
+          "type": ["string", "null"],
+          "enum": ["razorpay", "upi_qr", "offline", null]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -489,6 +524,33 @@
         }
       },
       "required": ["campusId", "latestBookingId", "bookingIds", "updatedAt"]
+    },
+    "MailDeliveryReceipt": {
+      "title": "MailDeliveryReceipt",
+      "description": "PII-free idempotency lock recording that payment confirmation email was dispatched once for a booking.",
+      "type": "object",
+      "properties": {
+        "bookingId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "utr": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["bookingId", "utr", "messageId", "sentAt"]
     }
   },
   "firestore": {
@@ -499,6 +561,10 @@
     "/bookingStatuses/{bookingId}": {
       "schema": { "$ref": "#/entities/BookingStatus" },
       "description": "PII-free public order status projection keyed by bookingId."
+    },
+    "/mailDeliveryReceipts/{bookingId}": {
+      "schema": { "$ref": "#/entities/MailDeliveryReceipt" },
+      "description": "Idempotency receipt preventing duplicate confirmation emails per booking payment."
     },
     "/studentOrderRefs/{studentId}": {
       "schema": { "$ref": "#/entities/StudentOrderRef" },

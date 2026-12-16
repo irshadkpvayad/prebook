@@ -63,6 +63,8 @@ service cloud.firestore {
           'address', 'postOffice', 'pinCode', 'copies', 'pricePerCopy', 'regularPrice',
           'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
           'paymentStatus', 'deliveryStatus', 'notes',
+          'email', 'utr', 'razorpayOrderId', 'razorpayPaymentId', 'paymentGateway',
+          'confirmationEmailSent', 'confirmationEmailSentAt',
           'isDarulHudaStudent', 'campusId', 'campusName',
           'admissionNumber', 'classId', 'className', 'departmentId', 'departmentName',
           'createdAt', 'updatedAt'
@@ -85,6 +87,13 @@ service cloud.firestore {
         data.paymentStatus in ['pending', 'verified', 'paid', 'rejected'] &&
         data.deliveryStatus in ['pending', 'dispatched', 'delivered', 'collected'] &&
         data.notes is string && data.notes.size() <= 1000 &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 200)) &&
+        (!('utr' in data) || data.utr == null || (data.utr is string && data.utr.size() <= 100)) &&
+        (!('razorpayOrderId' in data) || data.razorpayOrderId == null || (data.razorpayOrderId is string && data.razorpayOrderId.size() <= 100 && data.razorpayOrderId.matches('^order_[a-zA-Z0-9]+$'))) &&
+        (!('razorpayPaymentId' in data) || data.razorpayPaymentId == null || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100 && data.razorpayPaymentId.matches('^pay_[a-zA-Z0-9]+$'))) &&
+        (!('paymentGateway' in data) || data.paymentGateway == null || data.paymentGateway in ['razorpay', 'upi_qr', 'offline']) &&
+        (!('confirmationEmailSent' in data) || data.confirmationEmailSent is bool) &&
+        (!('confirmationEmailSentAt' in data) || data.confirmationEmailSentAt == null || data.confirmationEmailSentAt is timestamp) &&
         (!('isDarulHudaStudent' in data) || data.isDarulHudaStudent == null || data.isDarulHudaStudent is bool) &&
         (!('campusId' in data) || data.campusId == null || (data.campusId is string && data.campusId.size() <= 128)) &&
         (!('campusName' in data) || data.campusName == null || (data.campusName is string && data.campusName.size() <= 200)) &&
@@ -97,6 +106,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMailDeliveryReceipt(data) {
+      return data.keys().hasAll(['bookingId', 'utr', 'messageId', 'sentAt']) &&
+        data.keys().hasOnly(['bookingId', 'utr', 'messageId', 'sentAt']) &&
+        data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 40 && data.bookingId.matches('^[A-Z0-9\\-]+$') &&
+        (data.utr == null || (data.utr is string && data.utr.size() <= 100)) &&
+        data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 200 &&
+        data.sentAt is timestamp;
+    }
+
     function isValidBookingStatus(data) {
       return data.keys().hasAll([
           'bookingId', 'studentName', 'copies', 'deliveryMethod',
@@ -107,6 +125,7 @@ service cloud.firestore {
           'bookingId', 'campusId', 'campusName', 'studentName',
           'enrollmentNumber', 'departmentName', 'copies', 'deliveryMethod',
           'paymentMethod', 'totalAmount', 'paymentStatus', 'deliveryStatus',
+          'razorpayPaymentId', 'paymentGateway',
           'createdAt', 'updatedAt'
         ]) &&
         data.bookingId is string && data.bookingId.size() >= 5 && data.bookingId.size() <= 40 && data.bookingId.matches('^[A-Z0-9\\-]+$') &&
@@ -121,6 +140,8 @@ service cloud.firestore {
         (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
         data.paymentStatus in ['pending', 'verified', 'paid', 'rejected'] &&
         data.deliveryStatus in ['pending', 'dispatched', 'delivered', 'collected'] &&
+        (!('razorpayPaymentId' in data) || data.razorpayPaymentId == null || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100 && data.razorpayPaymentId.matches('^pay_[a-zA-Z0-9]+$'))) &&
+        (!('paymentGateway' in data) || data.paymentGateway == null || data.paymentGateway in ['razorpay', 'upi_qr', 'offline']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -294,12 +315,13 @@ service cloud.firestore {
           ) ||
           (settingId == 'payment' &&
             data.keys().hasAll(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
-            data.keys().hasOnly(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'updatedAt']) &&
+            data.keys().hasOnly(['qrImageUrl', 'upiId', 'upiName', 'whatsappNumber', 'whatsappMessageTemplate', 'onlineGatewayMode', 'updatedAt']) &&
             data.qrImageUrl is string && data.qrImageUrl.size() <= 400000 &&
             data.upiId is string && data.upiId.size() <= 200 &&
             data.upiName is string && data.upiName.size() <= 200 &&
             data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
-            data.whatsappMessageTemplate is string && data.whatsappMessageTemplate.size() <= 2000
+            data.whatsappMessageTemplate is string && data.whatsappMessageTemplate.size() <= 2000 &&
+            (!('onlineGatewayMode' in data) || data.onlineGatewayMode in ['auto', 'razorpay', 'upi_qr'])
           ) ||
           (settingId == 'site' &&
             data.keys().hasAll(['brandName', 'brandSubtitle', 'logoUrl', 'footerDescription', 'navLinks', 'joinUsLabel', 'joinUsUrl', 'footerNavLinks', 'footerResourceLinks', 'contactAddress', 'contactEmail', 'contactPhone', 'socialLinks', 'themeColors', 'copyrightText', 'madeWithLoveText', 'updatedAt']) &&
@@ -348,14 +370,23 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() || (
             incoming().deliveryStatus == 'pending' &&
-            incoming().notes == '' && (
-              incoming().paymentStatus == 'pending' ||
-              (
-                incoming().paymentMethod == 'online' &&
-                incoming().isDarulHudaStudent == true &&
-                incoming().campusId != null &&
-                incoming().paymentStatus == 'paid'
+            incoming().notes == '' &&
+            (!('confirmationEmailSent' in incoming()) || incoming().confirmationEmailSent == false) &&
+            (!('confirmationEmailSentAt' in incoming()) || incoming().confirmationEmailSentAt == null) && (
+            incoming().paymentStatus == 'pending' ||
+            (
+              incoming().paymentMethod == 'online' &&
+              incoming().paymentStatus == 'paid' && (
+                (
+                  incoming().isDarulHudaStudent == true &&
+                  incoming().campusId != null
+                ) || (
+                  incoming().paymentGateway == 'razorpay' &&
+                  incoming().razorpayOrderId != null &&
+                  incoming().razorpayPaymentId != null
+                )
               )
+            )
             )
           )
         );
@@ -370,12 +401,32 @@ service cloud.firestore {
           'address', 'postOffice', 'pinCode', 'copies', 'pricePerCopy', 'regularPrice',
           'deliveryMethod', 'deliveryCharge', 'paymentMethod', 'totalAmount',
           'paymentStatus', 'deliveryStatus', 'notes',
+          'email', 'utr', 'razorpayOrderId', 'razorpayPaymentId', 'paymentGateway',
+          'confirmationEmailSent', 'confirmationEmailSentAt',
           'isDarulHudaStudent', 'campusId', 'campusName',
           'admissionNumber', 'classId', 'className', 'departmentId', 'departmentName',
           'updatedAt'
         ]);
 
       allow delete: if isValidId(bookingDocId) && isAdmin();
+    }
+
+    // Idempotency receipt preventing duplicate payment confirmation emails per booking
+    match /mailDeliveryReceipts/{bookingId} {
+      allow get: if isValidId(bookingId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(bookingId) &&
+        isValidMailDeliveryReceipt(incoming()) &&
+        incoming().bookingId == bookingId &&
+        incoming().sentAt == request.time && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/bookingStatuses/$(bookingId)) &&
+            get(/databases/$(database)/documents/bookingStatuses/$(bookingId)).data.paymentStatus in ['paid', 'verified']
+          )
+        );
+
+      allow update, delete: if isValidId(bookingId) && isAdmin();
     }
 
     // Public order status projection (zero PII): readable by exact bookingId only
@@ -390,12 +441,17 @@ service cloud.firestore {
           isAdmin() || (
             incoming().createdAt == request.time &&
             incoming().deliveryStatus == 'pending' && (
-              incoming().paymentStatus == 'pending' ||
-              (
-                incoming().paymentMethod == 'online' &&
-                incoming().campusId != null &&
-                incoming().paymentStatus == 'paid'
+            incoming().paymentStatus == 'pending' ||
+            (
+              incoming().paymentMethod == 'online' &&
+              incoming().paymentStatus == 'paid' && (
+                incoming().campusId != null ||
+                (
+                  incoming().paymentGateway == 'razorpay' &&
+                  incoming().razorpayPaymentId != null
+                )
               )
+            )
             )
           )
         );
@@ -409,7 +465,8 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'campusId', 'campusName', 'studentName', 'enrollmentNumber',
           'departmentName', 'copies', 'deliveryMethod', 'paymentMethod',
-          'totalAmount', 'paymentStatus', 'deliveryStatus', 'updatedAt'
+          'totalAmount', 'paymentStatus', 'deliveryStatus',
+          'razorpayPaymentId', 'paymentGateway', 'updatedAt'
         ]);
 
       allow delete: if isValidId(bookingId) && isAdmin();

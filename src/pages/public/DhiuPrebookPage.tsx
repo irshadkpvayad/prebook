@@ -12,6 +12,7 @@ import {
   Hash,
   Home,
   Loader2,
+  Mail,
   Map as MapIcon,
   MapPin,
   MessageCircle,
@@ -21,6 +22,7 @@ import {
   Phone,
   Plus,
   Printer,
+  ShieldCheck,
   Truck,
   XCircle,
 } from 'lucide-react';
@@ -37,11 +39,19 @@ import {
   isDhPgCampusName,
   subscribeActiveCampuses,
 } from '../../services/campusService';
+import {
+  getRazorpayConfig,
+  RazorpayCancelledError,
+  resolveEffectiveOnlineGateway,
+  runRazorpayCheckoutFlow,
+  type RazorpayConfigResponse,
+} from '../../services/razorpayClientService';
 import { lookupStudentByEnrollment } from '../../services/studentService';
 import type {
   BookingStatusRecord,
   Campus,
   DeliveryMethod,
+  PaymentGateway,
   PaymentMethod,
   PaymentStatus,
   Student,
@@ -64,6 +74,8 @@ interface ConfirmedDhiuBooking {
   phone: string;
   deliveryMethod: DeliveryMethod;
   paymentMethod: PaymentMethod;
+  paymentGateway?: PaymentGateway;
+  razorpayPaymentId?: string | null;
   paymentStatus: PaymentStatus;
   copies: number;
   pricePerCopy: number;
@@ -103,6 +115,7 @@ export const DhiuPrebookPage: React.FC = () => {
 
   // Contact & Quantity
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [copies, setCopies] = useState(1);
 
   // Pickup / Delivery ("postal" = By Post, "pickup" = By Hand)
@@ -129,7 +142,10 @@ export const DhiuPrebookPage: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(
     null
   );
+  const [utr, setUtr] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [razorpayConfig, setRazorpayConfig] =
+    useState<RazorpayConfigResponse | null>(null);
 
   // Submission & Confirmation
   const [formTouched, setFormTouched] = useState(false);
@@ -146,10 +162,16 @@ export const DhiuPrebookPage: React.FC = () => {
       setActiveCampuses(list);
       setCampusesLoading(false);
     });
+    void getRazorpayConfig().then(setRazorpayConfig);
     return () => {
       unsubCampuses();
     };
   }, []);
+
+  const effectiveOnlineGateway = resolveEffectiveOnlineGateway(
+    payment.onlineGatewayMode,
+    Boolean(razorpayConfig?.configured)
+  );
 
   useEffect(() => {
     if (copies > pricing.maxCopies) {
@@ -371,6 +393,9 @@ export const DhiuPrebookPage: React.FC = () => {
   const phoneDigits = phone.replace(/\D/g, '');
   const phoneValid =
     /^[6-9]\d{9}$/.test(phoneDigits) || /^\d{10}$/.test(phoneDigits);
+  const cleanEmail = email.trim();
+  const emailValid =
+    !cleanEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
   const cleanPin = pinCode.replace(/\D/g, '');
   const pinValid = /^\d{6}$/.test(cleanPin);
 
@@ -380,6 +405,9 @@ export const DhiuPrebookPage: React.FC = () => {
     }
     if (!phoneValid) {
       return 'Enter a valid 10-digit mobile number.';
+    }
+    if (!emailValid) {
+      return 'Enter a valid email address or leave it blank.';
     }
     if (!deliveryMethod) {
       return 'Please select pickup method (By Post or By Hand).';
@@ -399,6 +427,7 @@ export const DhiuPrebookPage: React.FC = () => {
   }, [
     matchedStudent,
     phoneValid,
+    emailValid,
     deliveryMethod,
     pinValid,
     district,
@@ -454,6 +483,47 @@ export const DhiuPrebookPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      let resolvedGateway: PaymentGateway =
+        paymentMethod === 'offline' ? 'offline' : effectiveOnlineGateway;
+      let razorpayOrderId: string | null = null;
+      let razorpayPaymentId: string | null = null;
+      let resolvedUtr: string | null =
+        paymentMethod === 'online' ? utr.trim() || null : null;
+
+      if (paymentMethod === 'online' && effectiveOnlineGateway === 'razorpay') {
+        if (!razorpayConfig?.configured) {
+          showToast(
+            'Razorpay is not configured on the server yet. Please contact the office or switch to UPI QR.',
+            'error'
+          );
+          return;
+        }
+
+        const rzpResult = await runRazorpayCheckoutFlow({
+          copies,
+          deliveryMethod,
+          receiptHint: matchedStudent.enrollmentNumber,
+          brandName: site.brandName,
+          description: `${content.wizardTitle} — ${matchedStudent.campusName}`,
+          themeColor: '#EF4444',
+          prefill: {
+            name: matchedStudent.name,
+            email: cleanEmail,
+            contact: resolvedPhone,
+          },
+          notes: {
+            flow: 'dhiu_pg_campus',
+            enrollment: matchedStudent.enrollmentNumber,
+            campus: matchedStudent.campusName,
+          },
+        });
+
+        resolvedGateway = 'razorpay';
+        razorpayOrderId = rzpResult.orderId;
+        razorpayPaymentId = rzpResult.paymentId;
+        resolvedUtr = rzpResult.utr || resolvedUtr;
+      }
+
       const result = await createBooking(
         {
           fullName: matchedStudent.name,
@@ -470,7 +540,12 @@ export const DhiuPrebookPage: React.FC = () => {
           deliveryCharge,
           paymentMethod,
           paymentStatus: initialPaymentStatus,
+          paymentGateway: resolvedGateway,
+          razorpayOrderId,
+          razorpayPaymentId,
           totalAmount: totalPayable,
+          email: cleanEmail || null,
+          utr: resolvedUtr,
           isDarulHudaStudent: true,
           campusId: matchedStudent.campusId,
           campusName: matchedStudent.campusName,
@@ -492,6 +567,8 @@ export const DhiuPrebookPage: React.FC = () => {
         phone: resolvedPhone,
         deliveryMethod,
         paymentMethod,
+        paymentGateway: resolvedGateway,
+        razorpayPaymentId,
         paymentStatus: initialPaymentStatus,
         copies,
         pricePerCopy: unitPrice,
@@ -518,11 +595,17 @@ export const DhiuPrebookPage: React.FC = () => {
       );
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      console.error(err);
-      showToast(
-        'Could not save your booking. Please check your connection and try again.',
-        'error'
-      );
+      if (err instanceof RazorpayCancelledError) {
+        showToast('Payment cancelled. Your booking was not submitted.', 'info');
+      } else {
+        console.error(err);
+        showToast(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not save your booking. Please check your connection and try again.',
+          'error'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -539,6 +622,7 @@ export const DhiuPrebookPage: React.FC = () => {
     setStudentNotFound(false);
     setStudentOrders([]);
     setPhone('');
+    setEmail('');
     setCopies(1);
     setDeliveryMethod(null);
     setPinCode('');
@@ -552,6 +636,7 @@ export const DhiuPrebookPage: React.FC = () => {
     setAddress('');
     lastAutoPlaceRef.current = '';
     setPaymentMethod(null);
+    setUtr('');
     setFormTouched(false);
   };
 
@@ -642,6 +727,14 @@ export const DhiuPrebookPage: React.FC = () => {
         confirmedBooking?.paymentMethod ||
         liveStatus?.paymentMethod ||
         'offline',
+      paymentGateway:
+        confirmedBooking?.paymentGateway ||
+        liveStatus?.paymentGateway ||
+        undefined,
+      razorpayPaymentId:
+        confirmedBooking?.razorpayPaymentId ||
+        liveStatus?.razorpayPaymentId ||
+        null,
       paymentStatus:
         liveStatus?.paymentStatus ||
         confirmedBooking?.paymentStatus ||
@@ -795,11 +888,23 @@ export const DhiuPrebookPage: React.FC = () => {
                   Payment
                 </span>
                 <span className="font-medium text-[#0F172A] dark:text-[#F5F3FF] text-right">
-                  {displayOrder.paymentMethod === 'online'
-                    ? 'Pay Online (UPI)'
-                    : 'Pay to Office'}
+                  {displayOrder.paymentGateway === 'razorpay'
+                    ? 'Pay Online (Razorpay)'
+                    : displayOrder.paymentMethod === 'online'
+                      ? 'Pay Online (UPI)'
+                      : 'Pay to Office'}
                 </span>
               </div>
+              {displayOrder.razorpayPaymentId && (
+                <div className="flex justify-between gap-4">
+                  <span className="text-slate-500 dark:text-[#B7B2D9]">
+                    Razorpay Payment ID
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 text-right">
+                    {displayOrder.razorpayPaymentId}
+                  </span>
+                </div>
+              )}
               <div className="pt-2.5 border-t border-slate-200 dark:border-[#2E2756] flex items-center justify-between font-bold text-[#0F172A] dark:text-[#F5F3FF] tabular-nums">
                 <span>Total Amount ({displayOrder.copies} copies)</span>
                 <span className="text-lg text-[#EF4444]">
@@ -817,17 +922,18 @@ export const DhiuPrebookPage: React.FC = () => {
             )}
 
             <div className="space-y-3">
-              {displayOrder.paymentMethod === 'online' && (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-semibold text-sm transition-colors"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>{content.buttonLabels.shareScreenshot}</span>
-                </a>
-              )}
+              {displayOrder.paymentMethod === 'online' &&
+                displayOrder.paymentGateway !== 'razorpay' && (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-semibold text-sm transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>{content.buttonLabels.shareScreenshot}</span>
+                  </a>
+                )}
 
               <div
                 className={`grid grid-cols-1 ${
@@ -1116,6 +1222,36 @@ export const DhiuPrebookPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Email (optional, used for payment confirmation) */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="dhiu-email"
+              className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]"
+            >
+              Email{' '}
+              <span className="text-xs font-normal text-slate-400">
+                (optional — for payment confirmation email)
+              </span>
+            </label>
+            <div className="flex items-center gap-2.5 px-3.5 h-12 rounded-xl bg-[#F3F4F6] dark:bg-[#0F0B24] border border-transparent focus-within:border-[#EF4444] focus-within:bg-white dark:focus-within:bg-[#130E2E] transition-colors">
+              <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                id="dhiu-email"
+                type="email"
+                maxLength={200}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none"
+              />
+            </div>
+            {formTouched && !emailValid && (
+              <p className="text-xs text-[#DC2626] dark:text-red-400">
+                Enter a valid email address
+              </p>
+            )}
+          </div>
+
           {/* 3. Pickup / Delivery Option (By Post / By Hand) */}
           <div className="space-y-2">
             <span className="block text-sm font-semibold text-[#111827] dark:text-[#F5F3FF]">
@@ -1386,53 +1522,100 @@ export const DhiuPrebookPage: React.FC = () => {
             )}
           </div>
 
-          {/* Inline UPI QR Panel when Pay Online is selected */}
-          {paymentMethod === 'online' && (
-            <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] p-5 text-center space-y-4">
-              <div>
-                <div className="text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
-                  Scan to Pay · Rs {totalPayable}
+          {/* Inline Razorpay or UPI QR Panel when Pay Online is selected */}
+          {paymentMethod === 'online' &&
+            (effectiveOnlineGateway === 'razorpay' ? (
+              <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] p-5 text-center space-y-3">
+                <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-500/15 text-[#EF4444] flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
-                <p className="text-xs text-slate-500 dark:text-[#B7B2D9] mt-0.5">
-                  Pay using Google Pay, PhonePe, or any UPI app, then confirm
-                  below.
-                </p>
+                <div>
+                  <div className="text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
+                    Pay Online via Razorpay · Rs {totalPayable}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-[#B7B2D9] mt-0.5">
+                    Supports UPI, Cards, NetBanking, and Wallets with instant
+                    order confirmation.
+                  </p>
+                </div>
+                {!razorpayConfig?.configured && (
+                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
+                    Razorpay server keys are not configured yet. Set
+                    RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env or switch to
+                    UPI QR in Admin Payment Settings.
+                  </p>
+                )}
               </div>
+            ) : (
+              <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] p-5 text-center space-y-4">
+                <div>
+                  <div className="text-sm font-bold text-[#111827] dark:text-[#F5F3FF]">
+                    Scan to Pay · Rs {totalPayable}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-[#B7B2D9] mt-0.5">
+                    Pay using Google Pay, PhonePe, or any UPI app, then confirm
+                    below.
+                  </p>
+                </div>
 
-              <UpiQrCode
-                qrImageUrl={payment.qrImageUrl}
-                upiId={payment.upiId}
-                amount={totalPayable}
-              />
+                <UpiQrCode
+                  qrImageUrl={payment.qrImageUrl}
+                  upiId={payment.upiId}
+                  amount={totalPayable}
+                />
 
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] text-xs">
-                <span className="text-slate-500 dark:text-[#B7B2D9]">
-                  UPI ID:
-                </span>
-                <span className="font-mono font-semibold text-[#111827] dark:text-[#F5F3FF]">
-                  {payment.upiId}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyUpi}
-                  aria-label="Copy UPI ID"
-                  className="p-1 text-[#EF4444] hover:opacity-80"
-                >
-                  {copiedUpi ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
+                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1538] border border-slate-200 dark:border-[#2E2756] text-xs">
+                  <span className="text-slate-500 dark:text-[#B7B2D9]">
+                    UPI ID:
+                  </span>
+                  <span className="font-mono font-semibold text-[#111827] dark:text-[#F5F3FF]">
+                    {payment.upiId}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyUpi}
+                    aria-label="Copy UPI ID"
+                    className="p-1 text-[#EF4444] hover:opacity-80"
+                  >
+                    {copiedUpi ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                {content.importantNotice && (
+                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
+                    {content.importantNotice}
+                  </p>
+                )}
+
+                <div className="text-left space-y-1.5 pt-1">
+                  <label
+                    htmlFor="dhiu-utr"
+                    className="block text-xs font-semibold text-[#111827] dark:text-[#F5F3FF]"
+                  >
+                    UTR / UPI Transaction ID{' '}
+                    <span className="font-normal text-slate-400">
+                      (optional)
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl bg-white dark:bg-[#130E2E] border border-slate-200 dark:border-[#2E2756] focus-within:border-[#EF4444] transition-colors">
+                    <Hash className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      id="dhiu-utr"
+                      type="text"
+                      maxLength={100}
+                      value={utr}
+                      onChange={(e) => setUtr(e.target.value)}
+                      placeholder="Enter 12-digit UTR or UPI ref no."
+                      className="w-full bg-transparent text-sm text-[#111827] dark:text-[#F5F3FF] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                    />
+                  </div>
+                </div>
               </div>
-
-              {content.importantNotice && (
-                <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
-                  {content.importantNotice}
-                </p>
-              )}
-            </div>
-          )}
+            ))}
 
           {/* Amount Breakdown */}
           <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] px-4 py-3 space-y-1.5 text-xs sm:text-sm tabular-nums">
@@ -1473,10 +1656,20 @@ export const DhiuPrebookPage: React.FC = () => {
             {submitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Submitting...</span>
+                <span>
+                  {paymentMethod === 'online' &&
+                  effectiveOnlineGateway === 'razorpay'
+                    ? 'Processing Payment...'
+                    : 'Submitting...'}
+                </span>
               </>
             ) : (
-              <span>Confirm Pre-booking · Rs {totalPayable}</span>
+              <span>
+                {paymentMethod === 'online' &&
+                effectiveOnlineGateway === 'razorpay'
+                  ? `Pay & Confirm · Rs ${totalPayable}`
+                  : `Confirm Pre-booking · Rs ${totalPayable}`}
+              </span>
             )}
           </button>
 

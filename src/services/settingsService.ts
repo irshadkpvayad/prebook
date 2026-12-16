@@ -270,12 +270,17 @@ function buildStrictSettingPayload(
   }
   if (key === 'payment') {
     const d = data as PaymentSettings;
+    const gatewayMode =
+      d.onlineGatewayMode === 'razorpay' || d.onlineGatewayMode === 'upi_qr'
+        ? d.onlineGatewayMode
+        : 'auto';
     return {
       qrImageUrl: sanitizeImageUrl(d.qrImageUrl).slice(0, 400000),
       upiId: String(d.upiId || '').slice(0, 200),
       upiName: String(d.upiName || '').slice(0, 200),
       whatsappNumber: String(d.whatsappNumber || '').slice(0, 30),
       whatsappMessageTemplate: String(d.whatsappMessageTemplate || '').slice(0, 2000),
+      onlineGatewayMode: gatewayMode,
       updatedAt: serverTimestamp(),
     };
   }

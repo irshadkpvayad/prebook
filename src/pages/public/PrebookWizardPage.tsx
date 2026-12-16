@@ -62,6 +62,7 @@ interface PersonalFormValues {
   place: string;
   phone: string;
   phone2: string;
+  email: string;
   address: string;
   postOffice: string;
   pinCode: string;
@@ -98,6 +99,13 @@ function buildPersonalSchema(pricing: PricingSettings) {
     place: strField('place', 'Place is required'),
     phone: phoneField('phone'),
     phone2: phoneField('phone2'),
+    email: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((val) => !val || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val), {
+        message: 'Enter a valid email address',
+      }),
     address: strField('address', 'Address is required'),
     postOffice: strField('postOffice', 'Post office is required'),
     pinCode: z
@@ -181,6 +189,7 @@ export const PrebookWizardPage: React.FC = () => {
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [utr, setUtr] = useState('');
   const [matchedStudent, setMatchedStudent] = useState<Student | null>(null);
   const [studentLookupLoading, setStudentLookupLoading] = useState(false);
   const autoFilledNameRef = useRef<string | null>(null);
@@ -204,6 +213,7 @@ export const PrebookWizardPage: React.FC = () => {
       place: '',
       phone: '',
       phone2: '',
+      email: '',
       address: '',
       postOffice: '',
       pinCode: '',
@@ -644,6 +654,10 @@ export const PrebookWizardPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      const resolvedGateway =
+        paymentMethod === 'offline' ? 'offline' : 'upi_qr';
+      const resolvedUtr = paymentMethod === 'online' ? utr.trim() || null : null;
+
       const result = await createBooking(
         {
           fullName: formValues.fullName || 'Customer',
@@ -659,7 +673,11 @@ export const PrebookWizardPage: React.FC = () => {
           deliveryMethod: resolvedDelivery,
           deliveryCharge: resolvedDeliveryCharge,
           paymentMethod,
+          paymentStatus: 'pending',
+          paymentGateway: resolvedGateway,
           totalAmount: finalTotal,
+          email: formValues.email || null,
+          utr: resolvedUtr,
           isDarulHudaStudent: finalIsStudent,
           campusId: finalCampusId,
           campusName: finalCampusName,
@@ -703,7 +721,9 @@ export const PrebookWizardPage: React.FC = () => {
     } catch (err) {
       console.error(err);
       showToast(
-        'Could not save your booking. Please check your connection and try again.',
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save your booking. Please check your connection and try again.',
         'error'
       );
     } finally {
@@ -729,6 +749,7 @@ export const PrebookWizardPage: React.FC = () => {
     setClassTouched(false);
     setMatchedStudent(null);
     setStudentLookupLoading(false);
+    setUtr('');
     autoFilledNameRef.current = null;
     reset();
   };
@@ -1390,6 +1411,31 @@ export const PrebookWizardPage: React.FC = () => {
                       )}
                     </div>
                   )}
+
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label
+                      htmlFor="email"
+                      className="block text-sm font-medium text-[var(--pub-heading)] dark:text-[#F5F3FF]"
+                    >
+                      Email{' '}
+                      <span className="text-xs font-normal text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                        (optional — for payment confirmation email)
+                      </span>
+                    </label>
+                    <input
+                      id="email"
+                      type="email"
+                      maxLength={200}
+                      placeholder="name@example.com"
+                      {...register('email')}
+                      className="w-full px-4 py-2.5 rounded-xl bg-[#FFFBF5] dark:bg-[#0F0B24] border border-[#EADFC8] dark:border-[#2E2756] text-[var(--pub-heading)] dark:text-[#F5F3FF] placeholder:text-[#5B5780]/60 dark:placeholder:text-[#B7B2D9]/50 focus:outline-none focus:ring-2 focus:ring-[#D97706]/40 focus:border-[var(--pub-accent)] text-sm"
+                    />
+                    {errors.email && (
+                      <p className="text-xs text-[#DC2626]">
+                        {errors.email.message}
+                      </p>
+                    )}
+                  </div>
 
                   {pricing.formFields.address.enabled && (
                     <div className="sm:col-span-2 space-y-1.5">
@@ -2194,6 +2240,27 @@ export const PrebookWizardPage: React.FC = () => {
                               Charge)
                             </div>
                           )}
+                        </div>
+
+                        <div className="pt-2 border-t border-[#EADFC8] dark:border-[#2E2756] text-left space-y-1.5">
+                          <label
+                            htmlFor="wizard-utr"
+                            className="block text-xs font-semibold text-[var(--pub-heading)] dark:text-[#F5F3FF]"
+                          >
+                            UTR / UPI Transaction ID{' '}
+                            <span className="font-normal text-[var(--pub-muted)] dark:text-[#B7B2D9]">
+                              (optional)
+                            </span>
+                          </label>
+                          <input
+                            id="wizard-utr"
+                            type="text"
+                            maxLength={100}
+                            value={utr}
+                            onChange={(e) => setUtr(e.target.value)}
+                            placeholder="Enter 12-digit UTR or UPI ref no."
+                            className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-[#1A1538] border border-[#EADFC8] dark:border-[#2E2756] text-sm text-[var(--pub-heading)] dark:text-[#F5F3FF] placeholder:text-[#5B5780]/60 dark:placeholder:text-[#B7B2D9]/50 focus:outline-none focus:ring-2 focus:ring-[#D97706]/40 focus:border-[var(--pub-accent)] tabular-nums"
+                          />
                         </div>
                       </div>
                     </div>

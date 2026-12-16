@@ -12,6 +12,7 @@ import {
   Printer,
   Save,
   Search,
+  ShieldCheck,
   Square,
   Tag,
   Trash2,
@@ -34,12 +35,14 @@ import {
 import { subscribeAllCampuses } from '../../services/campusService';
 import { subscribeAllClasses } from '../../services/classService';
 import { subscribeAllDepartments } from '../../services/departmentService';
+import { adminCheckRazorpayPayment } from '../../services/razorpayClientService';
 import type {
   Booking,
   Campus,
   DeliveryMethod,
   DeliveryStatus,
   Department,
+  PaymentGateway,
   PaymentMethod,
   PaymentStatus,
   StudentClass,
@@ -58,6 +61,12 @@ interface EditableBookingState {
   place: string;
   phone: string;
   phone2: string;
+  email: string;
+  utr: string;
+  paymentGateway: PaymentGateway;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  confirmationEmailSent?: boolean;
   address: string;
   postOffice: string;
   pinCode: string;
@@ -128,6 +137,17 @@ export const BookingsPage: React.FC = () => {
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [formState, setFormState] = useState<EditableBookingState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checkingRazorpay, setCheckingRazorpay] = useState(false);
+  const [razorpayLiveResult, setRazorpayLiveResult] = useState<{
+    id: string;
+    orderId: string;
+    amount: number;
+    currency: string;
+    status: string;
+    method: string;
+    captured: boolean;
+    utr: string;
+  } | null>(null);
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<Booking | null>(null);
@@ -269,7 +289,7 @@ export const BookingsPage: React.FC = () => {
 
     return bookings.filter((b) => {
       if (q) {
-        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''} ${b.admissionNumber || ''} ${b.departmentName || ''} ${b.className || ''}`.toLowerCase();
+        const hay = `${b.bookingId} ${b.fullName} ${b.phone} ${b.phone2} ${b.place} ${b.pinCode} ${b.postOffice} ${b.campusName || ''} ${b.admissionNumber || ''} ${b.departmentName || ''} ${b.className || ''} ${b.utr || ''} ${b.razorpayPaymentId || ''} ${b.razorpayOrderId || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (
@@ -405,12 +425,25 @@ export const BookingsPage: React.FC = () => {
 
   const openEditDrawer = (b: Booking) => {
     setActiveDocId(b.id);
+    setRazorpayLiveResult(null);
     setFormState({
       bookingId: b.bookingId,
       fullName: b.fullName,
       place: b.place,
       phone: b.phone,
       phone2: b.phone2 || '',
+      email: b.email || '',
+      utr: b.utr || '',
+      paymentGateway:
+        b.paymentGateway ||
+        (b.razorpayPaymentId
+          ? 'razorpay'
+          : b.paymentMethod === 'offline'
+            ? 'offline'
+            : 'upi_qr'),
+      razorpayOrderId: b.razorpayOrderId || '',
+      razorpayPaymentId: b.razorpayPaymentId || '',
+      confirmationEmailSent: Boolean(b.confirmationEmailSent),
       address: b.address,
       postOffice: b.postOffice,
       pinCode: b.pinCode,
@@ -441,12 +474,19 @@ export const BookingsPage: React.FC = () => {
 
   const openCreateDrawer = () => {
     setActiveDocId(null);
+    setRazorpayLiveResult(null);
     setFormState({
       bookingId: '',
       fullName: '',
       place: '',
       phone: '',
       phone2: '',
+      email: '',
+      utr: '',
+      paymentGateway: 'offline',
+      razorpayOrderId: '',
+      razorpayPaymentId: '',
+      confirmationEmailSent: false,
       address: '',
       postOffice: '',
       pinCode: '',
@@ -470,6 +510,33 @@ export const BookingsPage: React.FC = () => {
       className: null,
     });
     setDrawerMode('create');
+  };
+
+  const handleVerifyRazorpayPayment = async () => {
+    if (!activeDocId || !formState?.razorpayPaymentId.trim()) return;
+    setCheckingRazorpay(true);
+    try {
+      const result = await adminCheckRazorpayPayment(
+        activeDocId,
+        formState.razorpayPaymentId.trim()
+      );
+      setRazorpayLiveResult(result);
+      showToast(
+        result.captured
+          ? `Razorpay verified: ${result.status} (Rs ${result.amount})`
+          : `Razorpay status: ${result.status}`,
+        result.captured ? 'success' : 'error'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Failed to check Razorpay payment status.',
+        'error'
+      );
+    } finally {
+      setCheckingRazorpay(false);
+    }
   };
 
   const updateFormField = <K extends keyof EditableBookingState>(
@@ -535,17 +602,29 @@ export const BookingsPage: React.FC = () => {
         className:
           formState.isDarulHudaStudent === true ? formState.className : null,
       };
+      const { confirmationEmailSent: _sentFlag, ...restPayload } = payload;
+      void _sentFlag;
       if (drawerMode === 'edit' && activeDocId) {
         await updateBooking(activeDocId, {
-          ...payload,
-          admissionNumber: payload.admissionNumber || null,
+          ...restPayload,
+          email: restPayload.email.trim() || null,
+          utr: restPayload.utr.trim() || null,
+          paymentGateway: restPayload.paymentGateway,
+          razorpayOrderId: restPayload.razorpayOrderId.trim() || null,
+          razorpayPaymentId: restPayload.razorpayPaymentId.trim() || null,
+          admissionNumber: restPayload.admissionNumber || null,
         });
         showToast('Booking updated successfully.', 'success');
       } else if (drawerMode === 'create') {
         const created = await createBooking(
           {
-            ...payload,
-            admissionNumber: payload.admissionNumber || null,
+            ...restPayload,
+            email: restPayload.email.trim() || null,
+            utr: restPayload.utr.trim() || null,
+            paymentGateway: restPayload.paymentGateway,
+            razorpayOrderId: restPayload.razorpayOrderId.trim() || null,
+            razorpayPaymentId: restPayload.razorpayPaymentId.trim() || null,
+            admissionNumber: restPayload.admissionNumber || null,
             bookingId: formState.bookingId.trim() || undefined,
           },
           false
@@ -554,6 +633,7 @@ export const BookingsPage: React.FC = () => {
       }
       setDrawerMode(null);
       setFormState(null);
+      setRazorpayLiveResult(null);
     } catch (err) {
       console.error(err);
       showToast('Failed to save booking.', 'error');
@@ -1551,7 +1631,14 @@ export const BookingsPage: React.FC = () => {
                         {formatCurrency(b.totalAmount)}
                       </td>
                       <td className="px-4 py-3 capitalize text-slate-600 whitespace-nowrap">
-                        {b.paymentMethod}
+                        <div className="flex items-center gap-1.5">
+                          <span>{b.paymentMethod}</span>
+                          {(b.paymentGateway === 'razorpay' || b.razorpayPaymentId) && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-semibold text-indigo-700 normal-case">
+                              Razorpay
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 capitalize text-slate-600 whitespace-nowrap">
                         {b.deliveryMethod}
@@ -1702,6 +1789,26 @@ export const BookingsPage: React.FC = () => {
                     value={formState.phone2}
                     onChange={(e) => updateFormField('phone2', e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Email (Confirmation)
+                    </label>
+                    {drawerMode === 'edit' && formState.confirmationEmailSent && (
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                        Confirmation email sent
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="email"
+                    value={formState.email}
+                    onChange={(e) => updateFormField('email', e.target.value)}
+                    placeholder="subscriber@example.com"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                   />
                 </div>
 
@@ -2069,7 +2176,7 @@ export const BookingsPage: React.FC = () => {
                   </select>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Total Amount (Rs)
                   </label>
@@ -2082,6 +2189,106 @@ export const BookingsPage: React.FC = () => {
                     }
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-bold text-[#0F766E] tabular-nums"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    UTR / Transaction ID
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.utr}
+                    onChange={(e) => updateFormField('utr', e.target.value)}
+                    placeholder="Optional UTR / UPI ref"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Payment Gateway
+                  </label>
+                  <select
+                    value={formState.paymentGateway}
+                    onChange={(e) =>
+                      updateFormField(
+                        'paymentGateway',
+                        e.target.value as PaymentGateway
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  >
+                    <option value="upi_qr">UPI QR / Manual</option>
+                    <option value="razorpay">Razorpay Checkout</option>
+                    <option value="offline">Offline / Office</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Razorpay Order ID
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.razorpayOrderId}
+                    onChange={(e) =>
+                      updateFormField('razorpayOrderId', e.target.value)
+                    }
+                    placeholder="order_..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-num"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Razorpay Payment ID
+                    </label>
+                    {drawerMode === 'edit' &&
+                      activeDocId &&
+                      formState.razorpayPaymentId.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => void handleVerifyRazorpayPayment()}
+                          disabled={checkingRazorpay}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
+                        >
+                          {checkingRazorpay ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="w-3 h-3" />
+                          )}
+                          <span>Verify with Razorpay</span>
+                        </button>
+                      )}
+                  </div>
+                  <input
+                    type="text"
+                    value={formState.razorpayPaymentId}
+                    onChange={(e) =>
+                      updateFormField('razorpayPaymentId', e.target.value)
+                    }
+                    placeholder="pay_..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-num"
+                  />
+                  {razorpayLiveResult && (
+                    <div
+                      className={`mt-2 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                        razorpayLiveResult.captured
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                      }`}
+                    >
+                      <span className="font-semibold">
+                        Live Status: {razorpayLiveResult.status.toUpperCase()} ·{' '}
+                        {razorpayLiveResult.currency}{' '}
+                        {razorpayLiveResult.amount} ({razorpayLiveResult.method})
+                      </span>
+                      <span className="font-mono-num text-[11px]">
+                        UTR: {razorpayLiveResult.utr || 'N/A'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">

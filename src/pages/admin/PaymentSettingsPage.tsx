@@ -1,17 +1,48 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
+  Copy,
+  CreditCard,
   Loader2,
   QrCode,
+  RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  getRazorpayConfig,
+  type RazorpayConfigResponse,
+} from '../../services/razorpayClientService';
 import { saveSetting } from '../../services/settingsService';
 import { uploadPublicAsset } from '../../services/storageService';
-import type { PaymentSettings } from '../../types';
+import type { OnlineGatewayMode, PaymentSettings } from '../../types';
 import { buildWhatsAppMessage } from '../../utils/receiptGenerator';
+
+const GATEWAY_MODES: Array<{
+  value: OnlineGatewayMode;
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: 'auto',
+    title: 'Auto (Recommended)',
+    desc: 'Uses Razorpay Checkout automatically when server keys are configured, or Manual UPI QR otherwise.',
+  },
+  {
+    value: 'razorpay',
+    title: 'Razorpay Checkout',
+    desc: 'Always use Razorpay (UPI, Cards, Netbanking) for online payments.',
+  },
+  {
+    value: 'upi_qr',
+    title: 'Manual UPI QR Only',
+    desc: 'Always display your static UPI QR code + optional UTR entry.',
+  },
+];
 
 export const PaymentSettingsPage: React.FC = () => {
   const { payment } = useSettings();
@@ -20,10 +51,29 @@ export const PaymentSettingsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [rzpConfig, setRzpConfig] = useState<RazorpayConfigResponse | null>(
+    null
+  );
+  const [loadingRzp, setLoadingRzp] = useState(true);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   useEffect(() => {
     setForm(payment);
   }, [payment]);
+
+  const loadRazorpayStatus = async (force = false) => {
+    setLoadingRzp(true);
+    try {
+      const cfg = await getRazorpayConfig(force);
+      setRzpConfig(cfg);
+    } finally {
+      setLoadingRzp(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadRazorpayStatus(true);
+  }, []);
 
   const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -69,6 +119,23 @@ export const PaymentSettingsPage: React.FC = () => {
     amount: 500,
   });
 
+  const webhookUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/razorpay/webhook`
+      : '/api/razorpay/webhook';
+
+  const handleCopyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhook(true);
+      setTimeout(() => setCopiedWebhook(false), 1800);
+    } catch {
+      showToast('Could not copy URL.', 'error');
+    }
+  };
+
+  const currentGatewayMode: OnlineGatewayMode = form.onlineGatewayMode || 'auto';
+
   return (
     <form onSubmit={handleSave} className="space-y-6 max-w-4xl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -77,7 +144,7 @@ export const PaymentSettingsPage: React.FC = () => {
             Payment Settings
           </h1>
           <p className="text-sm text-[#64748B] mt-0.5">
-            Configure UPI QR image, UPI ID, and WhatsApp verification message
+            Configure online Razorpay gateway mode, UPI QR image, and WhatsApp verification message
           </p>
         </div>
         <button
@@ -92,6 +159,150 @@ export const PaymentSettingsPage: React.FC = () => {
           )}
           <span>Save Payment Settings</span>
         </button>
+      </div>
+
+      {/* Razorpay Gateway Configuration */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-teal-50 text-[#0F766E] flex items-center justify-center shrink-0">
+              <CreditCard className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#0F172A]">
+                Razorpay Online Gateway (/dhiu)
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Controls how online payments behave on the /dhiu DH PG Campus pre-booking page (main / form stays on UPI QR &amp; Offline).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {loadingRzp ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Checking server...</span>
+              </span>
+            ) : rzpConfig?.configured ? (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold ${
+                  rzpConfig.mode === 'live'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {rzpConfig.mode === 'live'
+                    ? 'Configured (Live Mode)'
+                    : 'Configured (Test Mode)'}
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-600">
+                Server Keys Not Set
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadRazorpayStatus(true)}
+              disabled={loadingRzp}
+              aria-label="Refresh Razorpay server status"
+              title="Refresh server status"
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingRzp ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {GATEWAY_MODES.map((mode) => {
+            const active = currentGatewayMode === mode.value;
+            return (
+              <button
+                key={mode.value}
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({ ...p, onlineGatewayMode: mode.value }))
+                }
+                className={`text-left p-3.5 rounded-xl border transition-all ${
+                  active
+                    ? 'border-[#0D9488] bg-teal-50/70 ring-1 ring-[#0D9488]/30'
+                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                }`}
+              >
+                <div className="text-xs font-bold text-[#0F172A]">
+                  {mode.title}
+                </div>
+                <p className="text-[11px] text-[#64748B] mt-1 leading-relaxed">
+                  {mode.desc}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700">
+              Server Environment Variables (.env)
+            </span>
+            <span className="text-[11px] text-slate-500 font-mono-num">
+              {rzpConfig?.keyId ? `Key: ${rzpConfig.keyId}` : 'RAZORPAY_KEY_ID not loaded'}
+              {' · '}
+              {rzpConfig?.webhookConfigured
+                ? 'Webhook secret active'
+                : 'Webhook secret not set'}
+            </span>
+          </div>
+          <p className="text-slate-600 leading-relaxed">
+            API secrets remain strictly on the backend server. Configure{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono-num">
+              RAZORPAY_KEY_ID
+            </code>
+            ,{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono-num">
+              RAZORPAY_KEY_SECRET
+            </code>
+            , and{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono-num">
+              RAZORPAY_WEBHOOK_SECRET
+            </code>{' '}
+            in your server <code className="font-mono-num">.env</code> file.
+          </p>
+
+          <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+            <span className="text-slate-600 font-medium shrink-0">
+              Webhook URL:
+            </span>
+            <div className="flex-1 flex items-center gap-2 min-w-0">
+              <code className="flex-1 truncate px-2.5 py-1.5 rounded-md bg-white border border-slate-200 font-mono-num text-[11px] text-slate-700">
+                {webhookUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void handleCopyWebhook()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold shrink-0"
+              >
+                {copiedWebhook ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* QR Code Upload */}

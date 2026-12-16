@@ -21,6 +21,7 @@ import type {
   StudentOrderRef,
 } from '../types';
 import { buildStudentDocId, normalizeEnrollmentNumber } from './studentService';
+import { triggerPaymentConfirmationEmail } from './mailClientService';
 
 const YEAR = new Date().getFullYear();
 
@@ -43,17 +44,26 @@ function buildBookingPayload(
   bookingId: string,
   isPublicCreate: boolean
 ): Record<string, unknown> {
+  const hasRazorpayProof =
+    input.paymentGateway === 'razorpay' &&
+    Boolean(input.razorpayOrderId?.trim()) &&
+    Boolean(input.razorpayPaymentId?.trim());
+
   const allowPublicPaid =
     input.paymentStatus === 'paid' &&
     input.paymentMethod === 'online' &&
-    input.isDarulHudaStudent === true &&
-    Boolean(input.campusId);
+    ((input.isDarulHudaStudent === true && Boolean(input.campusId)) ||
+      hasRazorpayProof);
 
   const resolvedPaymentStatus = isPublicCreate
     ? allowPublicPaid
       ? 'paid'
       : 'pending'
     : input.paymentStatus || 'pending';
+
+  const resolvedGateway =
+    input.paymentGateway ||
+    (input.paymentMethod === 'offline' ? 'offline' : 'upi_qr');
 
   return {
     bookingId: bookingId.trim().toUpperCase().slice(0, 40),
@@ -76,6 +86,17 @@ function buildBookingPayload(
       ? 'pending'
       : input.deliveryStatus || 'pending',
     notes: isPublicCreate ? '' : (input.notes || '').trim().slice(0, 1000),
+    email: input.email ? input.email.trim().slice(0, 200) : null,
+    utr: input.utr ? input.utr.trim().slice(0, 100) : null,
+    razorpayOrderId: input.razorpayOrderId
+      ? input.razorpayOrderId.trim().slice(0, 100)
+      : null,
+    razorpayPaymentId: input.razorpayPaymentId
+      ? input.razorpayPaymentId.trim().slice(0, 100)
+      : null,
+    paymentGateway: resolvedGateway,
+    confirmationEmailSent: false,
+    confirmationEmailSentAt: null,
     isDarulHudaStudent:
       typeof input.isDarulHudaStudent === 'boolean'
         ? input.isDarulHudaStudent
@@ -127,6 +148,8 @@ function buildBookingStatusPayload(
     totalAmount: number;
     paymentStatus: Booking['paymentStatus'];
     deliveryStatus: Booking['deliveryStatus'];
+    razorpayPaymentId?: string | null;
+    paymentGateway?: Booking['paymentGateway'];
   },
   createdAtValue: unknown
 ): Record<string, unknown> {
@@ -149,6 +172,10 @@ function buildBookingStatusPayload(
     totalAmount: Math.max(0, Number(source.totalAmount) || 0),
     paymentStatus: source.paymentStatus,
     deliveryStatus: source.deliveryStatus,
+    razorpayPaymentId: source.razorpayPaymentId
+      ? source.razorpayPaymentId.trim().slice(0, 100)
+      : null,
+    paymentGateway: source.paymentGateway ?? null,
     createdAt: createdAtValue,
     updatedAt: serverTimestamp(),
   };
@@ -187,6 +214,8 @@ async function syncPublicStatusForBooking(booking: Booking): Promise<void> {
           totalAmount: booking.totalAmount,
           paymentStatus: booking.paymentStatus,
           deliveryStatus: booking.deliveryStatus,
+          razorpayPaymentId: booking.razorpayPaymentId ?? null,
+          paymentGateway: booking.paymentGateway ?? null,
         },
         createdAtVal
       )
@@ -285,6 +314,10 @@ export async function createBooking(
           totalAmount: payload.totalAmount as number,
           paymentStatus: payload.paymentStatus as Booking['paymentStatus'],
           deliveryStatus: payload.deliveryStatus as Booking['deliveryStatus'],
+          razorpayPaymentId:
+            (payload.razorpayPaymentId as string | null) ?? null,
+          paymentGateway:
+            (payload.paymentGateway as Booking['paymentGateway']) ?? null,
         },
         serverTimestamp()
       );
@@ -330,6 +363,31 @@ export async function createBooking(
 
       return { id: bookingRef.id, bookingId: generatedId };
     });
+
+    const hasRazorpayProof =
+      input.paymentGateway === 'razorpay' &&
+      Boolean(input.razorpayOrderId?.trim()) &&
+      Boolean(input.razorpayPaymentId?.trim());
+
+    const shouldSendImmediately =
+      Boolean(input.email?.trim()) &&
+      ((isPublicCreate &&
+        input.paymentStatus === 'paid' &&
+        input.paymentMethod === 'online' &&
+        ((input.isDarulHudaStudent === true && Boolean(input.campusId)) ||
+          hasRazorpayProof)) ||
+        (!isPublicCreate &&
+          (input.paymentStatus === 'verified' ||
+            input.paymentStatus === 'paid')));
+
+    if (shouldSendImmediately) {
+      void triggerPaymentConfirmationEmail({
+        bookingDocId: result.id,
+        bookingId: result.bookingId,
+        email: input.email!.trim(),
+        utr: input.utr?.trim() || null,
+      });
+    }
 
     return result;
   } catch (error) {
@@ -503,6 +561,22 @@ export async function updateBooking(
       cleanUpdates.deliveryStatus = updates.deliveryStatus;
     if (updates.notes !== undefined)
       cleanUpdates.notes = updates.notes.trim().slice(0, 1000);
+    if (updates.email !== undefined)
+      cleanUpdates.email = updates.email
+        ? updates.email.trim().slice(0, 200)
+        : null;
+    if (updates.utr !== undefined)
+      cleanUpdates.utr = updates.utr ? updates.utr.trim().slice(0, 100) : null;
+    if (updates.razorpayOrderId !== undefined)
+      cleanUpdates.razorpayOrderId = updates.razorpayOrderId
+        ? updates.razorpayOrderId.trim().slice(0, 100)
+        : null;
+    if (updates.razorpayPaymentId !== undefined)
+      cleanUpdates.razorpayPaymentId = updates.razorpayPaymentId
+        ? updates.razorpayPaymentId.trim().slice(0, 100)
+        : null;
+    if (updates.paymentGateway !== undefined)
+      cleanUpdates.paymentGateway = updates.paymentGateway || null;
     if (updates.isDarulHudaStudent !== undefined)
       cleanUpdates.isDarulHudaStudent = updates.isDarulHudaStudent;
     if (updates.campusId !== undefined)
@@ -557,6 +631,21 @@ export async function updateBooking(
         }
       }
       await syncPublicStatusForBooking(merged);
+
+      if (
+        (merged.paymentStatus === 'verified' ||
+          merged.paymentStatus === 'paid') &&
+        !existingData.confirmationEmailSent &&
+        merged.email &&
+        merged.email.trim()
+      ) {
+        void triggerPaymentConfirmationEmail({
+          bookingDocId: docId,
+          bookingId: merged.bookingId,
+          email: merged.email.trim(),
+          utr: merged.utr ? merged.utr.trim() : null,
+        });
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -590,11 +679,26 @@ export async function bulkUpdateBookings(
       snapshots.map(async (snap) => {
         if (!snap.exists()) return;
         const data = snap.data() as Omit<Booking, 'id'>;
-        await syncPublicStatusForBooking({
+        const merged: Booking = {
           id: snap.id,
           ...data,
           ...updates,
-        });
+        };
+        await syncPublicStatusForBooking(merged);
+        if (
+          (merged.paymentStatus === 'verified' ||
+            merged.paymentStatus === 'paid') &&
+          !data.confirmationEmailSent &&
+          merged.email &&
+          merged.email.trim()
+        ) {
+          void triggerPaymentConfirmationEmail({
+            bookingDocId: snap.id,
+            bookingId: merged.bookingId,
+            email: merged.email.trim(),
+            utr: merged.utr ? merged.utr.trim() : null,
+          });
+        }
       })
     );
   } catch (error) {
