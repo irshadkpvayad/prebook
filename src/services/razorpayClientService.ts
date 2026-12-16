@@ -6,6 +6,7 @@ export interface RazorpayConfigResponse {
   keyId: string | null;
   mode: 'live' | 'test' | 'unconfigured';
   webhookConfigured: boolean;
+  apiReachable?: boolean;
 }
 
 export interface RazorpayVerifiedResult {
@@ -79,9 +80,22 @@ export async function getRazorpayConfig(
     return cachedConfigPromise;
   }
 
-  const req = fetch('/api/razorpay/config')
+  const req = fetch('/api/razorpay/config', {
+    headers: { Accept: 'application/json' },
+  })
     .then(async (res) => {
-      const data = (await res.json().catch(() => ({}))) as Partial<RazorpayConfigResponse>;
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) {
+        cachedConfigPromise = null;
+        return {
+          configured: false,
+          keyId: null,
+          mode: 'unconfigured' as const,
+          webhookConfigured: false,
+          apiReachable: false,
+        };
+      }
+      const data = (await res.json()) as Partial<RazorpayConfigResponse>;
       return {
         configured: Boolean(data.configured),
         keyId: typeof data.keyId === 'string' ? data.keyId : null,
@@ -90,14 +104,19 @@ export async function getRazorpayConfig(
             ? data.mode
             : ('unconfigured' as const),
         webhookConfigured: Boolean(data.webhookConfigured),
+        apiReachable: true,
       };
     })
-    .catch(() => ({
-      configured: false,
-      keyId: null,
-      mode: 'unconfigured' as const,
-      webhookConfigured: false,
-    }));
+    .catch(() => {
+      cachedConfigPromise = null;
+      return {
+        configured: false,
+        keyId: null,
+        mode: 'unconfigured' as const,
+        webhookConfigured: false,
+        apiReachable: false,
+      };
+    });
 
   cachedConfigPromise = req;
   return req;
@@ -172,6 +191,13 @@ export async function runRazorpayCheckoutFlow(
       notes: params.notes,
     }),
   });
+
+  const orderCt = orderRes.headers.get('content-type') || '';
+  if (!orderCt.includes('application/json')) {
+    throw new Error(
+      'Razorpay API (/api/razorpay/create-order) is unreachable on this host. Ensure the backend API and RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET environment variables are deployed.'
+    );
+  }
 
   const orderData = (await orderRes.json().catch(() => ({}))) as {
     ok?: boolean;

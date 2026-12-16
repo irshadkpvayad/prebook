@@ -42,7 +42,6 @@ import {
 import {
   getRazorpayConfig,
   RazorpayCancelledError,
-  resolveEffectiveOnlineGateway,
   runRazorpayCheckoutFlow,
   type RazorpayConfigResponse,
 } from '../../services/razorpayClientService';
@@ -146,6 +145,7 @@ export const DhiuPrebookPage: React.FC = () => {
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [razorpayConfig, setRazorpayConfig] =
     useState<RazorpayConfigResponse | null>(null);
+  const [razorpayConfigLoading, setRazorpayConfigLoading] = useState(true);
 
   // Submission & Confirmation
   const [formTouched, setFormTouched] = useState(false);
@@ -162,16 +162,16 @@ export const DhiuPrebookPage: React.FC = () => {
       setActiveCampuses(list);
       setCampusesLoading(false);
     });
-    void getRazorpayConfig().then(setRazorpayConfig);
+    void getRazorpayConfig(true)
+      .then(setRazorpayConfig)
+      .finally(() => setRazorpayConfigLoading(false));
     return () => {
       unsubCampuses();
     };
   }, []);
 
-  const effectiveOnlineGateway = resolveEffectiveOnlineGateway(
-    payment.onlineGatewayMode,
-    Boolean(razorpayConfig?.configured)
-  );
+  const effectiveOnlineGateway =
+    payment.onlineGatewayMode === 'upi_qr' ? 'upi_qr' : 'razorpay';
 
   useEffect(() => {
     if (copies > pricing.maxCopies) {
@@ -491,9 +491,16 @@ export const DhiuPrebookPage: React.FC = () => {
         paymentMethod === 'online' ? utr.trim() || null : null;
 
       if (paymentMethod === 'online' && effectiveOnlineGateway === 'razorpay') {
-        if (!razorpayConfig?.configured) {
+        const latestCfg = razorpayConfig?.configured
+          ? razorpayConfig
+          : await getRazorpayConfig(true);
+        setRazorpayConfig(latestCfg);
+
+        if (!latestCfg.configured) {
           showToast(
-            'Razorpay is not configured on the server yet. Please contact the office or switch to UPI QR.',
+            latestCfg.apiReachable === false
+              ? 'Razorpay API endpoint is unreachable on this deployment. Deploy the /api backend and set RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET.'
+              : 'Razorpay is not configured on the server yet. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your server environment variables.',
             'error'
           );
           return;
@@ -1538,13 +1545,18 @@ export const DhiuPrebookPage: React.FC = () => {
                     order confirmation.
                   </p>
                 </div>
-                {!razorpayConfig?.configured && (
-                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
-                    Razorpay server keys are not configured yet. Set
-                    RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env or switch to
-                    UPI QR in Admin Payment Settings.
+                {razorpayConfigLoading ? (
+                  <p className="text-xs text-slate-500 dark:text-[#B7B2D9] flex items-center justify-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Checking Razorpay gateway status...</span>
                   </p>
-                )}
+                ) : !razorpayConfig?.configured ? (
+                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-lg p-3 text-left leading-relaxed">
+                    {razorpayConfig?.apiReachable === false
+                      ? 'Razorpay backend (/api/razorpay/config) is not reachable on this host yet. Redeploy with the /api serverless functions and add RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in your hosting Environment Variables.'
+                      : 'Razorpay server keys are not configured on this host yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your server .env / Vercel Environment Variables.'}
+                  </p>
+                ) : null}
               </div>
             ) : (
               <div className="rounded-xl bg-[#F9FAFB] dark:bg-[#0F0B24] border border-slate-200 dark:border-[#2E2756] p-5 text-center space-y-4">
