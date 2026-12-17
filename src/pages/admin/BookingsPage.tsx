@@ -901,12 +901,42 @@ export const BookingsPage: React.FC = () => {
     setSearchParams,
   ]);
 
-  const formatWaHref = (phone: string, bookingId: string, name: string) => {
+  const formatWaHref = (
+    phone: string,
+    bookingId: string,
+    name: string,
+    paymentStatus: PaymentStatus
+  ) => {
     const digits = phone.replace(/\D/g, '');
     const full = digits.length === 10 ? `91${digits}` : digits;
-    const msg = encodeURIComponent(
-      `Assalamu Alaikum ${name}, regarding your Al-HUDA Pre-booking (${bookingId}).`
-    );
+    const isPaymentConfirmed =
+      paymentStatus === 'paid' || paymentStatus === 'verified';
+    const messageBody = isPaymentConfirmed
+      ? [
+          `Assalamu Alaikum, ${name}!`,
+          '',
+          'Your pre-booking for the upcoming AL-HUDA Souvenir has been successfully confirmed, and your payment has been received.',
+          '',
+          `Booking ID: ${bookingId}`,
+          '',
+          'Thank you for your support and for being part of AL-HUDA Souvenir 2026.',
+          '',
+          'JazakAllahu Khairan!',
+        ].join('\n')
+      : [
+          `Assalamu Alaikum, ${name}!`,
+          '',
+          'Your pre-booking for the upcoming AL-HUDA Souvenir has been successfully registered. However, we have not yet received your payment.',
+          '',
+          `Booking ID: ${bookingId}`,
+          '',
+          'Kindly complete your payment to finalise your booking.',
+          '',
+          'Thank you for your interest and support!',
+          '',
+          'JazakAllahu Khairan!',
+        ].join('\n');
+    const msg = encodeURIComponent(messageBody);
     return `https://wa.me/${full}?text=${msg}`;
   };
 
@@ -1720,7 +1750,8 @@ export const BookingsPage: React.FC = () => {
                   href={formatWaHref(
                     formState.phone,
                     formState.bookingId,
-                    formState.fullName
+                    formState.fullName,
+                    formState.paymentStatus
                   )}
                   target="_blank"
                   rel="noopener noreferrer"

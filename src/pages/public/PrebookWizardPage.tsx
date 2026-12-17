@@ -1034,7 +1034,8 @@ export const PrebookWizardPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.currentTarget.blur();
                     downloadBookingReceiptPng({
                       bookingId: confirmedBooking.bookingId,
                       fullName: confirmedBooking.details.fullName,
@@ -1060,8 +1061,8 @@ export const PrebookWizardPage: React.FC = () => {
                       createdAtText: confirmedBooking.createdAtText,
                       brandName: site.brandName,
                       contactAddress: site.contactAddress,
-                    })
-                  }
+                    });
+                  }}
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[var(--pub-accent)] hover:bg-[var(--pub-accent-hover)] text-white font-semibold text-sm transition-colors"
                 >
                   <Download className="w-4 h-4" />

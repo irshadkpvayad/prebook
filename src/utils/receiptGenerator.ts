@@ -60,8 +60,26 @@ export function buildWhatsAppUrl(
   return `https://wa.me/${phone}?text=${text}`;
 }
 
+let activeReceiptDownload = false;
+let lastReceiptDownloadKey = '';
+let lastReceiptDownloadAt = 0;
+
 export function downloadBookingReceiptPng(data: ReceiptData): void {
-  const width = 920;
+  const now = Date.now();
+  const downloadKey = String(data.bookingId || 'receipt');
+  if (
+    activeReceiptDownload ||
+    (downloadKey === lastReceiptDownloadKey &&
+      now - lastReceiptDownloadAt < 2000)
+  ) {
+    return;
+  }
+  activeReceiptDownload = true;
+  lastReceiptDownloadKey = downloadKey;
+  lastReceiptDownloadAt = now;
+
+  try {
+    const width = 920;
 
   const rows: Array<[string, string]> = [
     ['Full Name', data.fullName],
@@ -129,7 +147,10 @@ export function downloadBookingReceiptPng(data: ReceiptData): void {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) {
+    activeReceiptDownload = false;
+    return;
+  }
 
   const savedPerCopy = Math.max(0, data.regularPrice - data.pricePerCopy);
   const totalSaved = savedPerCopy * data.copies;
@@ -297,10 +318,44 @@ export function downloadBookingReceiptPng(data: ReceiptData): void {
     height - 76
   );
 
-  const link = document.createElement('a');
-  link.download = `${data.bookingId}_receipt.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
+  const filename = `${data.bookingId}_receipt.png`;
+
+  const triggerBlobDownload = (href: string, revokeAfter: boolean) => {
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = href;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    if (revokeAfter) {
+      window.setTimeout(() => URL.revokeObjectURL(href), 10000);
+    }
+  };
+
+  if (typeof canvas.toBlob === 'function') {
+    canvas.toBlob((blob) => {
+      try {
+        if (blob) {
+          const objectUrl = URL.createObjectURL(blob);
+          triggerBlobDownload(objectUrl, true);
+        } else {
+          triggerBlobDownload(canvas.toDataURL('image/png'), false);
+        }
+      } finally {
+        activeReceiptDownload = false;
+      }
+    }, 'image/png');
+    return;
+  }
+
+  triggerBlobDownload(canvas.toDataURL('image/png'), false);
+  activeReceiptDownload = false;
+  } catch (err) {
+    activeReceiptDownload = false;
+    throw err;
+  }
 }
 
 function roundRect(

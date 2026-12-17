@@ -950,7 +950,8 @@ export const DhiuPrebookPage: React.FC = () => {
                 {confirmedBooking && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.currentTarget.blur();
                       downloadBookingReceiptPng({
                         bookingId: confirmedBooking.bookingId,
                         fullName: confirmedBooking.studentName,
@@ -974,8 +975,8 @@ export const DhiuPrebookPage: React.FC = () => {
                         createdAtText: confirmedBooking.createdAtText,
                         brandName: site.brandName,
                         contactAddress: site.contactAddress,
-                      })
-                    }
+                      });
+                    }}
                     className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors"
                   >
                     <Download className="w-4 h-4" />
