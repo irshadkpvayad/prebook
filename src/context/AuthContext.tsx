@@ -75,7 +75,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           setAdminProfile(resolved);
           setCanClaimAdmin(false);
           setAuthError(null);
-          await seedInitialFirestoreData();
+          void seedInitialFirestoreData();
         } else {
           setAdminProfile(null);
           const claimable = await isFirstAdminClaimAvailable();
@@ -132,7 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     () => ({
       user,
       adminProfile,
-      isAdmin: Boolean(user && adminProfile),
+      isAdmin: Boolean(user && adminProfile && adminProfile.uid === user.uid),
       canClaimAdmin,
       loading,
       authError,

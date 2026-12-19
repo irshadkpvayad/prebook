@@ -104,7 +104,7 @@ export async function resolveAdminUser(user: User): Promise<AdminUser | null> {
   try {
     const adminSnap = await getDoc(adminRef);
     if (adminSnap.exists()) {
-      await ensureAdminBootstrapMarker();
+      void ensureAdminBootstrapMarker();
       return adminSnap.data() as AdminUser;
     }
 

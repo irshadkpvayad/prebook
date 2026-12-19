@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -25,6 +25,7 @@ export const AdminLoginPage: React.FC = () => {
     logout,
     clearAuthError,
   } = useAuth();
+  const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,8 +33,25 @@ export const AdminLoginPage: React.FC = () => {
   const [claiming, setClaiming] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  if (!loading && user && isAdmin) {
+  useEffect(() => {
+    if (user && isAdmin) {
+      navigate('/admin', { replace: true });
+    }
+  }, [user, isAdmin, navigate]);
+
+  if (user && isAdmin) {
     return <Navigate to="/admin" replace />;
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F1F5F9] flex items-center justify-center text-[#64748B] font-sans">
+        <div className="flex items-center gap-3 text-sm font-medium">
+          <Loader2 className="w-5 h-5 animate-spin text-[#0D9488]" />
+          <span>Verifying administrator session...</span>
+        </div>
+      </div>
+    );
   }
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
